@@ -347,6 +347,10 @@ export interface PlatformAdapter {
   getPostUrl(article: HTMLElement): string | null;
   getPostContentKey(article: HTMLElement): string;
   getPostContainer(article: HTMLElement): HTMLElement;
+  /** True when the post in this container is joined to the one below it by
+   *  a thread line (a post and its reply, both in the feed), so nothing may
+   *  be inserted between them. Omitted → never. */
+  threadContinuesBelow?(container: Element): boolean;
   hidePost(article: HTMLElement): void;
   getThemeMode(): 'light' | 'dim' | 'dark';
   extractPostContentFromStore(article: HTMLElement): Promise<PostContent | null>;

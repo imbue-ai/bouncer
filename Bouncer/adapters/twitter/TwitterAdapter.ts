@@ -406,6 +406,11 @@ const BouncerTwitterAdapter = class TwitterAdapter implements PlatformAdapter {
     }
   }
 
+  threadContinuesBelow(cellInnerDiv: Element): boolean {
+    const next = cellInnerDiv.nextElementSibling;
+    return this._continuesThread(cellInnerDiv) || (next !== null && this._isReplyInThread(next));
+  }
+
   _hideCell(element: HTMLElement) {
     const rect = element.getBoundingClientRect();
     element.dataset.filteredByExtension = 'true';
@@ -418,16 +423,31 @@ const BouncerTwitterAdapter = class TwitterAdapter implements PlatformAdapter {
   }
 
   /**
-   * Detect if a cellInnerDiv is a threaded reply to the tweet above it.
-   * article[role="article"] > div:nth-child(2) > div > div:first-child > div
-   * has 2 children when the tweet is part of a thread, otherwise fewer.
+   * Detect if a cellInnerDiv is a threaded reply to the tweet above it: the
+   * row above the avatar (article > div:last-child > div > div:first-child >
+   * div) holds the thread line coming down from the tweet above, so it has 2
+   * children instead of 1. div:last-child, not nth-child(2): the article's
+   * leading empty div is only there on some tweets.
    */
   _isReplyInThread(cellInnerDiv: Element) {
     const article = cellInnerDiv.querySelector(this.selectors.post);
     if (!article) return false;
 
-    const col = article.querySelector(':scope > div:nth-child(2) > div > div:first-child > div');
+    const col = article.querySelector(':scope > div:last-child > div > div:first-child > div');
     return col !== null && col.children.length === 2;
+  }
+
+  /**
+   * Detect if a cellInnerDiv's tweet continues into a threaded reply below it:
+   * its avatar column has the thread line under the avatar. Unlike checking
+   * the next cell with _isReplyInThread, this works before X renders the reply.
+   */
+  _continuesThread(cellInnerDiv: Element) {
+    const article = cellInnerDiv.querySelector(this.selectors.post);
+    if (!article) return false;
+
+    const avatarCol = article.querySelector(':scope > div:last-child > div > div:last-child > div:first-child');
+    return avatarCol !== null && avatarCol.children.length > 1;
   }
 
   getThemeMode(): 'light' | 'dim' | 'dark' {

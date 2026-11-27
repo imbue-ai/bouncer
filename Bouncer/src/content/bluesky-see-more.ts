@@ -759,10 +759,8 @@ export function noteTimelinePost(article: HTMLElement): void {
     observeDwell(article);
   }
   if (gapRemaining > 0) return;
-  // Don't wedge a foreign post between the tweets of a self-thread.
-  const next = cell.nextElementSibling;
-  const threaded = (adapter as unknown as { _isReplyInThread?: (el: Element) => boolean })._isReplyInThread;
-  if (next && threaded?.call(adapter, next)) return;
+  // Don't wedge a foreign post between a tweet and its reply.
+  if (adapter.threadContinuesBelow?.(cell)) return;
   if (cell.dataset.filteredByExtension) return;
   if (hostsCheckin(cell)) return; // the apps' feed check-in card has it
 
@@ -804,8 +802,9 @@ function fillNear(): void {
     const hostKey = article ? adapter.getPostContentKey(article) : null;
     // Recycled for another tweet, or already filled.
     if (!hostKey || !dueHosts.has(hostKey) || postBySlot.has(slotKey(hostKey, 'below'))) { unwatch(cell); continue; }
-    if (cell.dataset.filteredByExtension) {
-      // Hidden by a filter: the next tweet takes the slot.
+    if (cell.dataset.filteredByExtension || adapter.threadContinuesBelow?.(cell)) {
+      // Hidden by a filter, or its reply has rendered below it since it was
+      // made due: the next tweet takes the slot.
       dueHosts.delete(hostKey);
       unwatch(cell);
       gapRemaining = 0;
@@ -906,9 +905,8 @@ interface IntroSlot { cell: HTMLElement; hostKey: string; slot: Slot; y: number;
 /** Free gaps between timeline tweets, top to bottom: above and below each
  *  tweet, where it doesn't have a See more post yet. */
 function introSlots(): IntroSlot[] {
-  const threaded = (adapter as unknown as { _isReplyInThread?: (el: Element) => boolean })._isReplyInThread;
-  // Never wedge a foreign post between the tweets of a self-thread.
-  const inThread = (cell: Element | null) => !!cell && !!threaded?.call(adapter, cell);
+  // Never wedge a foreign post between a tweet and its reply.
+  const joinedBelow = (cell: Element | null) => !!cell && !!adapter.threadContinuesBelow?.(cell);
   const slots: IntroSlot[] = [];
   for (const article of document.querySelectorAll<HTMLElement>(adapter.selectors.post)) {
     const cell = adapter.getPostContainer(article);
@@ -917,8 +915,8 @@ function introSlots(): IntroSlot[] {
     if (!hostKey) continue;
     const free = (slot: Slot) => !postBySlot.has(slotKey(hostKey, slot)) && !injectedIn(cell, slot);
     const rect = cell.getBoundingClientRect();
-    if (free('above') && !inThread(cell)) slots.push({ cell, hostKey, slot: 'above', y: rect.top });
-    if (free('below') && !inThread(cell.nextElementSibling)) slots.push({ cell, hostKey, slot: 'below', y: rect.bottom });
+    if (free('above') && !joinedBelow(cell.previousElementSibling)) slots.push({ cell, hostKey, slot: 'above', y: rect.top });
+    if (free('below') && !joinedBelow(cell)) slots.push({ cell, hostKey, slot: 'below', y: rect.bottom });
   }
   return slots;
 }

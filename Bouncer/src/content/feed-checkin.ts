@@ -156,14 +156,12 @@ export function noteCheckinPost(article: HTMLElement): void {
 
 /** Whether a card can go under this cell's tweet: it's visible, has no card
  *  (or dismissed one) yet, doesn't already host a "See more" post, and
- *  isn't followed by the rest of a self-thread. */
+ *  isn't joined by a thread line to a reply below it. */
 function canHost(cell: Element): cell is HTMLElement {
   const key = cell instanceof HTMLElement ? hostKeyOf(cell) : null;
   if (!key || cards.has(key) || (cell as HTMLElement).dataset.filteredByExtension) return false;
   if (cell.querySelector(':scope > .bsky-x-post')) return false;
-  const next = cell.nextElementSibling;
-  const threaded = (adapter as unknown as { _isReplyInThread?: (el: Element) => boolean })._isReplyInThread;
-  return !(next && threaded?.call(adapter, next));
+  return !adapter?.threadContinuesBelow?.(cell);
 }
 
 /** Moves the slot to the first tweet below it that X has already rendered

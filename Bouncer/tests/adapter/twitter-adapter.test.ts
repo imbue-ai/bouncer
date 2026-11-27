@@ -628,3 +628,45 @@ describe('hidePost', () => {
     expect(container.dataset.filteredByExtension).toBe('true');
   });
 });
+
+// ==================== threadContinuesBelow ====================
+
+describe('threadContinuesBelow', () => {
+  let adapter: PlatformAdapter;
+  beforeEach(() => {
+    adapter = new TwitterAdapter();
+    document.body.innerHTML = '';
+  });
+
+  // The shape of X's tweet DOM (Nov 2026): article > [optional empty div]
+  // > div > div > [top row (thread line from above), body row (avatar column, content)].
+  function cell(opts: { leadingDiv?: boolean; lineAbove?: boolean; lineBelow?: boolean }): HTMLElement {
+    const lineAbove = opts.lineAbove ? '<div class="line"></div>' : '';
+    const lineBelow = opts.lineBelow ? '<div class="line"></div>' : '';
+    const el = document.createElement('div');
+    el.setAttribute('data-testid', 'cellInnerDiv');
+    el.innerHTML = `<article data-testid="tweet">${opts.leadingDiv ? '<div></div>' : ''}<div><div>
+      <div><div>${lineAbove}<div class="spacer"></div></div></div>
+      <div><div><div class="avatar"></div>${lineBelow}</div><div class="content"></div></div>
+    </div></div></article>`;
+    document.body.appendChild(el);
+    return el;
+  }
+
+  it('is false between unrelated tweets, with or without the leading div', () => {
+    const a = cell({});
+    cell({ leadingDiv: true });
+    expect(adapter.threadContinuesBelow!(a)).toBe(false);
+  });
+
+  it('is true for a tweet with a thread line under its avatar, before its reply renders', () => {
+    const parent = cell({ lineBelow: true });
+    expect(adapter.threadContinuesBelow!(parent)).toBe(true);
+  });
+
+  it('is true when the next cell is a reply with a thread line above it', () => {
+    const parent = cell({});
+    cell({ lineAbove: true, leadingDiv: true });
+    expect(adapter.threadContinuesBelow!(parent)).toBe(true);
+  });
+});
