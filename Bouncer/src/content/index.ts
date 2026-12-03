@@ -44,7 +44,7 @@ import {
   removeWelcomeTip,
 } from './ui';
 
-import { formatPostForEvaluation, phraseAddNeedsReEvaluation } from '../shared/utils';
+import { formatPostForEvaluation, phraseAddNeedsReEvaluation, isXWebApp } from '../shared/utils';
 import { initBlueskySeeMore, noteTimelinePost, INJECTED_POST_SELECTOR } from './bluesky-see-more';
 import { initFeedCheckin, noteCheckinPost } from './feed-checkin';
 import { initLikedPosts } from './liked-posts';
@@ -197,9 +197,14 @@ import {
     pendingPosts,
   });
 
-  initBlueskySeeMore(adapter, { processPost: article => processPost(article) });
-  initFeedCheckin(adapter);
-  initLikedPosts(adapter);
+  // See more (injected posts, in-feed cards, the liked-post signal and the
+  // sidebar's topic row) is built on the legacy X app's DOM, so it stays off
+  // on x-web; everything it hooks is a no-op until its init runs.
+  if (!isXWebApp()) {
+    initBlueskySeeMore(adapter, { processPost: article => processPost(article) });
+    initFeedCheckin(adapter);
+    initLikedPosts(adapter);
+  }
 
   initIOS({
     adapter,

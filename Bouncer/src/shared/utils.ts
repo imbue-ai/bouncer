@@ -19,6 +19,12 @@ export function isEmbeddedApp(): boolean {
     !!(chrome as unknown as { _polyfilled?: boolean })._polyfilled;
 }
 
+// X's new web app (x-web) marks <html> with data-app-version, in the
+// server-rendered markup, so this holds from document_start on.
+export function isXWebApp(): boolean {
+  return document.documentElement.hasAttribute('data-app-version');
+}
+
 // The phrase the sparkle indicator plants to turn AI detection on. Its
 // meaning is ours by construction, so background/ai-intent.ts engages
 // detection immediately when it appears — without (and regardless of) the
