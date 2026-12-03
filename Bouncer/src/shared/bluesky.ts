@@ -20,8 +20,8 @@ export const MAX_SEE_MORE_TOPIC_LENGTH = 60;
  *  the learned rate (see-more-pacing.ts) works under. Set from the desktop
  *  popup's slider, from 1 in 10 up to 1 in 3. */
 export const SEE_MORE_EVERY_KEY = 'seeMoreEvery_twitter';
-export const DEFAULT_SEE_MORE_EVERY = 4;
-export const MIN_SEE_MORE_EVERY = 3;
+export const DEFAULT_SEE_MORE_EVERY = 1;
+export const MIN_SEE_MORE_EVERY = 1;
 export const MAX_SEE_MORE_EVERY = 10;
 
 /** Where "See more" draws posts from (the desktop popup's "Draw from"

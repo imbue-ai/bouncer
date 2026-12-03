@@ -22,9 +22,10 @@
 // the suggestions arrive (or turn it into a See-more card if there are
 // none) — but only while its spot is still below the screen, so nothing
 // pops in where the user is looking; a slot already on screen passes to the
-// next tweet. Cards also go in at most once per MIN_CARD_GAP_MS; a slot
-// that comes near sooner waits it out. The card element itself is kept by the tweet it hangs off, so
-// a remounted cell gets it back as the user left it.
+// next tweet. A card can share a tweet's cell with a "See more" post: the
+// card goes right under the tweet, the post below the card. The card
+// element itself is kept by the tweet it hangs off, so a remounted cell
+// gets it back as the user left it.
 //
 // Hiding a tweet hides its whole cell, card included — and the tweet above
 // the card is one of its own suggestions' sources. So when the card's cell
@@ -53,9 +54,6 @@ const MIN_TONES = 2;               // tone buttons a filter card fills first
 const MIN_SOURCE_TEXT = 20;        // shorter text-only posts get poor suggestions
 const MAX_CELLS_WALKED = 12;
 const PLACE_AHEAD_MARGIN = '0px 0px 200% 0px';
-// Cards go in at most this often, however fast the user scrolls: a due slot
-// waits out the rest of it (and passes down if it reaches the screen first).
-const MIN_CARD_GAP_MS = 10000;
 // The startup card: placed this long after the first Home post is seen
 // (once the timeline has laid out a screenful), retried while there isn't
 // a screenful yet.
@@ -83,8 +81,6 @@ let tweetsSince = 0;
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- read by the backoff (STEP_EVERY), off for now
 let cardsPlaced = 0;              // since the startup card
 let startupScheduled = false;
-let lastCardAt = 0;
-let cooldownTimer: ReturnType<typeof setTimeout> | null = null;
 const checkinEvery = () => Math.min(MAX_EVERY, FIRST_EVERY /* + STEP_EVERY * cardsPlaced */);
 let slot: { key: string; cell: HTMLElement } | null = null;
 // Placed cards by the tweet they hang off (below it, or above it once
@@ -97,6 +93,9 @@ let slotNear = false;
 let nextKind: CardKind = 'filter';
 // When the newest post on the last gallery card was filtered.
 let galleryShownUpTo = 0;
+// Placed gallery cards: the posts their title counts, and whether it says
+// "more" (not the first gallery).
+const galleries = new Map<HTMLElement, { counted: string[]; more: boolean }>();
 
 export function initFeedCheckin(platformAdapter: PlatformAdapter): void {
   if (platformAdapter.siteId !== 'twitter') return;
@@ -160,7 +159,6 @@ export function noteCheckinPost(article: HTMLElement): void {
 function canHost(cell: Element): cell is HTMLElement {
   const key = cell instanceof HTMLElement ? hostKeyOf(cell) : null;
   if (!key || cards.has(key) || (cell as HTMLElement).dataset.filteredByExtension) return false;
-  if (cell.querySelector(':scope > .bsky-x-post')) return false;
   return !adapter?.threadContinuesBelow?.(cell);
 }
 
@@ -184,12 +182,6 @@ function count(key: string): void {
   if (countedKeys.has(key)) return;
   countedKeys.add(key);
   tweetsSince++;
-}
-
-/** Whether a "See more" post should stay out of this cell (it hosts, or is
- *  about to host, a check-in card). */
-export function hostsCheckin(cell: Element): boolean {
-  return !!cell.querySelector(`:scope > .${CARD_CLASS}`) || (!!slot && slot.cell === cell);
 }
 
 function watch(cell: HTMLElement): void {
@@ -249,9 +241,11 @@ function sourcesAround(hostCell: HTMLElement): { above: SourcePost | null; middl
     }
   }
 
-  // The first visible post below; if it's too short to ask about, there's
+  // The first visible post below: a "See more" post under the card in its
+  // own cell, else the next cells'. If it's too short to ask about, there's
   // no bottom button rather than one about a post further down.
-  let belowPost: HTMLElement | undefined;
+  let belowPost = [...hostCell.querySelectorAll<HTMLElement>(`:scope > ${INJECTED_POST_SELECTOR}[data-slot="below"]`)]
+    .find(post => !isHidden(post));
   cell = hostCell.nextElementSibling;
   for (let i = 0; cell && i < MAX_CELLS_WALKED && !belowPost; i++, cell = cell.nextElementSibling) {
     belowPost = postsIn(cell).find(post => !isHidden(post));
@@ -323,11 +317,6 @@ function tryPlace(): void {
     passSlotDown();
     return;
   }
-  const wait = lastCardAt + MIN_CARD_GAP_MS - Date.now();
-  if (wait > 0) {
-    cooldownTimer ??= setTimeout(() => { cooldownTimer = null; tryPlace(); }, wait);
-    return;
-  }
   placeCard(key, cell);
   cardsPlaced++;
   console.log(`[Checkin] next card in ${checkinEvery()} posts`);
@@ -383,7 +372,6 @@ function placeCard(key: string, cell: HTMLElement): void {
   }
   cards.set(key, card);
   attachCard(card, cell);
-  lastCardAt = Date.now();
   console.log(`[Checkin] ${kind} card placed under ${key}`);
   if (onHomeTimeline()) nextKind = NEXT_KIND[kind];
 }
@@ -593,16 +581,20 @@ function scrollPanelTo(key: string): void {
  *  who posted it and the filter that caught it; the post itself stays
  *  blurred (the user asked not to see it), and a tap opens the panel. */
 function renderGalleryCard(hostKey: string): HTMLElement {
-  const unseen = unseenFiltered().length;
+  const counted = unseenFiltered().map(filteredKey);
+  const more = galleryShownUpTo > 0;
   const all = getFilteredPosts();
   const shown = all.slice(-GALLERY_MAX).reverse();
-  const title = `Bouncer hid ${unseen}${galleryShownUpTo ? ' more' : ''} post${unseen === 1 ? '' : 's'}`;
   galleryShownUpTo = all[all.length - 1]?.timestamp ?? galleryShownUpTo;
 
   const row = el('div', 'bouncer-checkin-gallery');
   row.append(...shown.map(galleryTile));
-  return renderCard(hostKey, title, row);
+  const card = renderCard(hostKey, galleryTitle(counted.length, more), row);
+  galleries.set(card, { counted, more });
+  return card;
 }
+
+const galleryTitle = (n: number, more: boolean) => `Bouncer hid ${n}${more ? ' more' : ''} post${n === 1 ? '' : 's'}`;
 
 function galleryTile(fp: FilteredPost): HTMLButtonElement {
   const { post } = fp;
@@ -640,12 +632,30 @@ function galleryTile(fp: FilteredPost): HTMLButtonElement {
 }
 
 /** Keeps placed galleries current: drops tiles of posts restored (or
- *  evicted) since. */
+ *  evicted) since, and counts them out of the title. Cards out of the DOM
+ *  (cell recycled) are kept current too, for when they come back. */
 function syncGalleries(): void {
-  const tiles = document.querySelectorAll<HTMLElement>('.bouncer-checkin-tile');
-  if (!tiles.length) return;
+  if (!galleries.size) return;
   const keys = new Set(getFilteredPosts().map(filteredKey));
-  tiles.forEach(tile => { if (!keys.has(tile.dataset.filteredKey ?? '')) tile.remove(); });
+  for (const [card, gallery] of galleries) {
+    const hostKey = card.dataset.hostKey ?? '';
+    if (cards.get(hostKey) !== card) { galleries.delete(card); continue; } // dismissed
+    card.querySelectorAll<HTMLElement>('.bouncer-checkin-tile').forEach(tile => {
+      if (!keys.has(tile.dataset.filteredKey ?? '')) tile.remove();
+    });
+    gallery.counted = gallery.counted.filter(k => keys.has(k));
+    // Nothing left to show (every post restored): the card goes.
+    if (!gallery.counted.length || !card.querySelector('.bouncer-checkin-tile')) {
+      galleries.delete(card);
+      cards.set(hostKey, null);
+      card.remove();
+      continue;
+    }
+    const title = galleryTitle(gallery.counted.length, gallery.more);
+    card.setAttribute('aria-label', title);
+    const titleEl = card.querySelector('.bouncer-checkin-title');
+    if (titleEl) titleEl.textContent = title;
+  }
 }
 
 /** The source post's element if it's still mounted, else null. */

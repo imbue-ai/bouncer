@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GLOBAL_PRIOR, MIN_GAP, PACING_FLOOR_SHARE, TOPIC_PRIOR, decayBoost, dwellRate, emptyPacing, engagementFromDwell,
+  GLOBAL_PRIOR, MIN_CEILING_FRACTION, MIN_GAP, PACING_FLOOR_SHARE, TOPIC_PRIOR, decayBoost, dwellRate, emptyPacing, engagementFromDwell,
   meanOf, median, nextGap, parsePacing, rankTopics, recordOutcome, sampleBeta, targetShare, updateBeta,
 } from '../../src/shared/see-more-pacing';
 
@@ -49,9 +49,14 @@ describe('median', () => {
 
 describe('targetShare', () => {
   it('runs from the floor to the ceiling with engagement', () => {
-    expect(targetShare(0, 4, 0)).toBeCloseTo(PACING_FLOOR_SHARE);
+    const floor = MIN_CEILING_FRACTION / 4;
+    expect(targetShare(0, 4, 0)).toBeCloseTo(floor);
     expect(targetShare(1, 4, 0)).toBeCloseTo(1 / 4);
-    expect(targetShare(0.5, 4, 0)).toBeCloseTo((PACING_FLOOR_SHARE + 1 / 4) / 2);
+    expect(targetShare(0.5, 4, 0)).toBeCloseTo((floor + 1 / 4) / 2);
+  });
+
+  it('never drops below PACING_FLOOR_SHARE for a low ceiling', () => {
+    expect(targetShare(0, 10, 0)).toBeCloseTo(PACING_FLOOR_SHARE);
   });
 
   it('a full boost goes straight to the ceiling', () => {

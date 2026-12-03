@@ -6,7 +6,8 @@
 // scroll straight past counts against it. Each topic keeps a Beta(a, b)
 // score of that, as does the timeline as a whole.
 //  - Rate: the overall score sets the share of the timeline between
-//    PACING_FLOOR_SHARE and the user's ceiling (the popup's slider).
+//    MIN_CEILING_FRACTION of the user's ceiling (the popup's slider) and
+//    the ceiling itself: engagement trims the rate, it doesn't set it.
 //  - Topic: each post goes to the topic whose score, sampled from its Beta,
 //    is highest (Thompson sampling), so liked topics win more often and the
 //    others still get the occasional chance to recover.
@@ -24,8 +25,11 @@ export const SEE_MORE_PACING_KEY = 'seeMorePacing_twitter';
  *  (only a removed topic means "none"). */
 export const PACING_FLOOR_EVERY = 12;
 export const PACING_FLOOR_SHARE = 1 / PACING_FLOOR_EVERY;
-/** Fewest tweets between two injected posts' slots. */
-export const MIN_GAP = 2;
+/** Nor less than this fraction of the slider's rate. */
+export const MIN_CEILING_FRACTION = 0.5;
+/** Fewest tweets between two injected posts' slots (the slider's ceiling
+ *  and the on-screen spacing in bluesky-see-more.ts are the real limits). */
+export const MIN_GAP = 0;
 /** Gaps vary by up to this fraction either side of the target. */
 const GAP_JITTER = 0.35;
 export const BOOST_HALF_LIFE_TWEETS = 15;
@@ -115,12 +119,13 @@ export function median(values: readonly number[]): number {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-/** The share of the timeline to give injected posts: between the floor and
- *  `ceilingEvery` (the slider's "1 in N") by engagement, then raised toward
- *  the ceiling by `boost` (0–1, a just-added topic). */
+/** The share of the timeline to give injected posts: between the floor
+ *  (the larger of PACING_FLOOR_SHARE and MIN_CEILING_FRACTION of the
+ *  ceiling) and `ceilingEvery` (the slider's "1 in N") by engagement, then
+ *  raised toward the ceiling by `boost` (0–1, a just-added topic). */
 export function targetShare(engagement: number, ceilingEvery: number, boost: number): number {
   const ceiling = 1 / Math.max(1, ceilingEvery);
-  const floor = Math.min(PACING_FLOOR_SHARE, ceiling);
+  const floor = Math.min(ceiling, Math.max(PACING_FLOOR_SHARE, ceiling * MIN_CEILING_FRACTION));
   const e = Math.min(1, Math.max(0, engagement));
   const share = floor + (ceiling - floor) * e;
   const b = Math.min(1, Math.max(0, boost));

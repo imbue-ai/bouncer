@@ -34,10 +34,21 @@ import {
   rankTopics, recordOutcome, targetShare, type PacingState,
 } from '../shared/see-more-pacing';
 import { currentPauseScope } from './ui';
-import { hostsCheckin } from './feed-checkin';
 
-const READY_TARGET = 3;          // screened posts to keep on hand per topic
+const READY_TARGET = 5;          // screened posts to keep on hand per topic
+// Every topic gets at least MIN_TOPIC_SHARE, and none more than
+// MAX_TOPIC_SHARE, of the last RECENT_TOPICS_WINDOW posts whenever it (or
+// another topic) has one ready, so the learned scores choose among topics
+// without a favorite (or a pair of them) taking over the timeline.
+const MIN_TOPIC_SHARE = 0.1;
+const MAX_TOPIC_SHARE = 0.7;
+const RECENT_TOPICS_WINDOW = 10;
 const HIDE_CHECK_CONCURRENCY = 4; // candidates screened against hide filters at once
+const MAX_CHECKS_IN_FLIGHT = 8;   // per topic, counting slow ones left running
+// A batch's stragglers are left running after this, so one slow filter
+// check (a post the backend can't judge, which only ends at the timeout)
+// doesn't hold up the posts behind it.
+const STRAGGLER_WAIT_MS = 5000;
 const SWEEP_INTERVAL_MS = 1500;
 // Long enough for a local model, which serves on-screen tweets first and
 // gets to candidates (not on screen yet) in its gaps.
@@ -45,15 +56,17 @@ const FILTER_CHECK_TIMEOUT_MS = 60000;
 
 const SEARCH_RETRY_MS = 60000;
 // A filter check that gets no verdict (rate limit, backend error, timeout,
-// local model not ready) pauses the topic this long with the post kept, so
-// a failing filter backend isn't answered with more searches and checks.
+// local model not ready) sends the post to the back of the queue (dropped
+// the second time). HIDE_CHECK_CONCURRENCY of them in a row pause the topic
+// this long, so a failing filter backend isn't answered with more searches
+// and checks.
 const SCREEN_RETRY_MS = 30000;
 // The backend has nothing left on a topic the user hasn't seen: look again
 // once new posts have had time to arrive.
 const EXHAUSTED_RETRY_MS = 5 * 60000;
 // Hard cap on searches per tab, well under the backend's 60/min per user,
 // so no loop (a bug, or a topic where almost nothing passes) can reach it.
-const MAX_SEARCHES_PER_MINUTE = 20;
+const MAX_SEARCHES_PER_MINUTE = 30;
 const searchTimes: number[] = [];
 const INJECTED_CLASS = 'bsky-x-post';
 
@@ -61,6 +74,10 @@ interface TopicPool {
   ready: BskyFeedPost[];
   unchecked: BskyFeedPost[];
   busy: boolean;
+  /** Filter checks running, including stragglers the refill moved past. */
+  checking: number;
+  /** Checks in a row that got no verdict. */
+  noVerdicts: number;
   /** Don't search again before this time: after a failed search, or once the
    *  backend has run out of posts on the topic. */
   retryAt: number;
@@ -165,7 +182,7 @@ const MAX_DWELL_MS = 20000;
 const dwellJudged = new Set<string>();
 const clickJudged = new Set<string>();
 // Two injected posts' edges no closer than this many viewports.
-const MIN_POST_SPACING = 0.75;
+const MIN_POST_SPACING = 0.5;
 const PACING_SAVE_MS = 5000;
 let pacingSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let pacingObserver: IntersectionObserver | null = null;
@@ -330,7 +347,7 @@ function setTopics(next: string[]): void {
   for (const t of [...introTopics]) if (!topics.includes(t)) introTopics.delete(t);
   for (const t of [...introAnchors.keys()]) if (!topics.includes(t)) introAnchors.delete(t);
   releasePosts(post => !topics.includes(post.topic));
-  for (const t of topics) if (!pools.has(t)) pools.set(t, { ready: [], unchecked: [], busy: false, retryAt: 0 });
+  for (const t of topics) if (!pools.has(t)) pools.set(t, { ready: [], unchecked: [], busy: false, checking: 0, noVerdicts: 0, retryAt: 0 });
   for (const t of topics) void refill(t);
   if (topics.length && !sweepTimer) sweepTimer = setInterval(sweep, SWEEP_INTERVAL_MS);
   if (!topics.length && sweepTimer) { clearInterval(sweepTimer); sweepTimer = null; }
@@ -339,6 +356,38 @@ function setTopics(next: string[]): void {
 }
 
 // ==================== Candidate pool ====================
+
+// Posts already sent to the back of the queue once for want of a verdict.
+const requeued = new WeakSet<BskyFeedPost>();
+
+/** Screens one candidate and files it: ready if it shows, gone if a filter
+ *  hides it, back of the queue (once) if there was no verdict. */
+async function checkCandidate(topic: string, pool: TopicPool, post: BskyFeedPost): Promise<void> {
+  pool.checking++;
+  try {
+    const verdict = await screen(post);
+    if (pools.get(topic) !== pool) return;
+    if (verdict === 'unknown') {
+      if (!requeued.has(post)) { requeued.add(post); pool.unchecked.push(post); }
+      if (++pool.noVerdicts >= HIDE_CHECK_CONCURRENCY) {
+        pool.noVerdicts = 0;
+        pool.retryAt = Date.now() + SCREEN_RETRY_MS;
+        console.log(`[Bouncer] See more: ${HIDE_CHECK_CONCURRENCY} filter checks in a row got no verdict; pausing "${topic}" for ${SCREEN_RETRY_MS / 1000}s`);
+      }
+      return;
+    }
+    pool.noVerdicts = 0;
+    if (verdict === 'show') {
+      pool.ready.push(post);
+      if (introTopics.has(topic)) endIntro(topic, introducePost(topic) ? null : 'no free gap in reach on screen');
+      else scheduleFillNear();
+    }
+  } finally {
+    pool.checking--;
+    // A straggler finishing may be what the pool was waiting on.
+    if (pools.get(topic) === pool && pool.ready.length < READY_TARGET) void refill(topic);
+  }
+}
 
 async function refill(topic: string): Promise<void> {
   const pool = pools.get(topic);
@@ -395,23 +444,13 @@ async function refill(topic: string): Promise<void> {
       }
       // A few at a time, in parallel; each post joins the pool as soon as it
       // passes, so a new topic's first post isn't held up by slower checks.
+      // Stragglers keep running after STRAGGLER_WAIT_MS (counted in
+      // `checking`) and still join when they finish.
+      if (pool.checking >= MAX_CHECKS_IN_FLIGHT) break;
       const batch = pool.unchecked.splice(0, HIDE_CHECK_CONCURRENCY).filter(p => !alreadyShown(p) && allowed(p));
-      const unscreened: BskyFeedPost[] = [];
-      await Promise.all(batch.map(async post => {
-        const verdict = await screen(post);
-        if (verdict === 'unknown') unscreened.push(post);
-        else if (verdict === 'show' && pools.get(topic) === pool) {
-          pool.ready.push(post);
-          if (introTopics.has(topic)) endIntro(topic, introducePost(topic) ? null : 'no free gap in reach on screen');
-          else scheduleFillNear();
-        }
-      }));
-      if (unscreened.length) {
-        pool.unchecked.unshift(...unscreened);
-        pool.retryAt = Date.now() + SCREEN_RETRY_MS;
-        console.log(`[Bouncer] See more: ${unscreened.length} filter check(s) got no verdict; pausing "${topic}" for ${SCREEN_RETRY_MS / 1000}s`);
-        break;
-      }
+      const checks = Promise.all(batch.map(post => checkCandidate(topic, pool, post)));
+      await Promise.race([checks, new Promise(r => setTimeout(r, STRAGGLER_WAIT_MS))]);
+      if (Date.now() < pool.retryAt) break;
     }
   } catch (err) {
     console.warn('[Bouncer] See more: refill failed for', topic, err);
@@ -604,10 +643,31 @@ async function flushImpressions(): Promise<void> {
   }
 }
 
+// Topics of the latest posts taken, oldest first (MAX_TOPIC_SHARE).
+const recentTopics: string[] = [];
+
+/** Whether one more post from `topic` would put it over MAX_TOPIC_SHARE of
+ *  the recent window. */
+function overShare(topic: string): boolean {
+  const recent = [...recentTopics, topic].slice(-RECENT_TOPICS_WINDOW);
+  return recent.filter(t => t === topic).length > MAX_TOPIC_SHARE * RECENT_TOPICS_WINDOW;
+}
+
+/** Whether `topic` has had less than MIN_TOPIC_SHARE of the recent window. */
+function underShare(topic: string): boolean {
+  return recentTopics.filter(t => t === topic).length < MIN_TOPIC_SHARE * RECENT_TOPICS_WINDOW;
+}
+
 /** The next post, from the topic that wins this round of Thompson sampling
- *  (rankTopics) among those with one ready. */
+ *  (rankTopics) among those with one ready, except that topics under their
+ *  floor go first and a topic over its ceiling goes last (taken only when
+ *  no other topic has a post). */
 function takePost(): BskyFeedPost | null {
-  for (const topic of rankTopics(topics, pacing)) {
+  const ranked = rankTopics(topics, pacing);
+  const under = ranked.filter(underShare);
+  const over = ranked.filter(t => !under.includes(t) && overShare(t));
+  const order = [...under, ...ranked.filter(t => !under.includes(t) && !over.includes(t)), ...over];
+  for (const topic of order) {
     const pool = pools.get(topic);
     if (!pool) continue;
     let post = pool.ready.shift();
@@ -615,6 +675,8 @@ function takePost(): BskyFeedPost | null {
     void refill(topic);
     if (!post) continue;
     for (const uri of shownUris(post)) seenUris.add(uri);
+    recentTopics.push(topic);
+    if (recentTopics.length > RECENT_TOPICS_WINDOW) recentTopics.shift();
     return post;
   }
   return null;
@@ -762,9 +824,9 @@ export function noteTimelinePost(article: HTMLElement): void {
   // Don't wedge a foreign post between a tweet and its reply.
   if (adapter.threadContinuesBelow?.(cell)) return;
   if (cell.dataset.filteredByExtension) return;
-  if (hostsCheckin(cell)) return; // the apps' feed check-in card has it
 
   gapRemaining = nextSlotGap();
+  noteSlot(`due (next in ${gapRemaining + 1} tweets)`);
   dueHosts.add(hostKey);
   watchDue(cell);
 }
@@ -790,10 +852,18 @@ function unwatch(cell: HTMLElement): void {
 }
 
 /** Fill the due slots within FILL_AHEAD_MARGIN, top to bottom, from the
- *  topic rotation. A slot whose spot is already on screen is left for later
- *  (it fills if it goes back below the viewport), so no post pops in where
- *  the user is looking. Runs when a due tweet comes near and whenever a
- *  post becomes ready. */
+ *  topic rotation. A slot whose spot is already on screen (no post was
+ *  ready in time) passes to the next tweet, so no post pops in where the
+ *  user is looking and the slot isn't lost. Runs when a due tweet comes
+ *  near and whenever a post becomes ready. */
+// What became of each due slot in this page load, for tuning the pacing
+// (logged with a running tally).
+const slotOutcomes: Record<string, number> = {};
+function noteSlot(outcome: string): void {
+  slotOutcomes[outcome] = (slotOutcomes[outcome] ?? 0) + 1;
+  console.log(`[Bouncer] See more slot: ${outcome}`, JSON.stringify(slotOutcomes));
+}
+
 function fillNear(): void {
   if (!adapter || !onHomeTimeline()) return;
   const cells = [...nearCells].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
@@ -805,21 +875,30 @@ function fillNear(): void {
     if (cell.dataset.filteredByExtension || adapter.threadContinuesBelow?.(cell)) {
       // Hidden by a filter, or its reply has rendered below it since it was
       // made due: the next tweet takes the slot.
+      noteSlot(cell.dataset.filteredByExtension ? 'passed: tweet filtered' : 'passed: thread continues');
       dueHosts.delete(hostKey);
       unwatch(cell);
       gapRemaining = 0;
       continue;
     }
-    if (cell.getBoundingClientRect().bottom <= window.innerHeight) continue;
+    if (cell.getBoundingClientRect().bottom <= window.innerHeight) {
+      noteSlot('passed: already on screen');
+      dueHosts.delete(hostKey);
+      unwatch(cell);
+      gapRemaining = 0;
+      continue;
+    }
     if (nearAnotherPost(cell)) {
       // Two on one screen reads as heavy: the next tweet takes the slot.
+      noteSlot('passed: too close to another post');
       dueHosts.delete(hostKey);
       unwatch(cell);
       gapRemaining = 0;
       continue;
     }
     const post = takePost();
-    if (!post) return;
+    if (!post) { noteSlot('waiting: no post ready'); return; }
+    noteSlot('filled');
     dueHosts.delete(hostKey);
     unwatch(cell);
     postBySlot.set(slotKey(hostKey, 'below'), post);
