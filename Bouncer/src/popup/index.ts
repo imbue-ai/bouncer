@@ -1098,6 +1098,12 @@ function setupEventListeners() {
   // as the threshold sliders below.
   const seeMoreSection = document.getElementById('seeMoreFrequencySection');
   if (seeMoreSection && isInAppMode) seeMoreSection.style.display = 'none';
+  // Hide its settings where See more is off (isSeeMoreEnabled in the background).
+  if (seeMoreSection && !isInAppMode) {
+    void chrome.runtime.sendMessage({ type: 'getSeeMoreEnabled' })
+      .then((reply: { enabled?: boolean } | undefined) => { if (reply?.enabled !== true) seeMoreSection.style.display = 'none'; })
+      .catch(err => console.error('[Popup] See more check failed:', err));
+  }
   const seeMoreEveryEl = document.getElementById('seeMoreEvery') as HTMLInputElement | null;
   seeMoreEveryEl?.addEventListener('input', (e) => {
     renderSeeMoreEvery(clampSeeMoreEvery(parseFloat((e.target as HTMLInputElement).value)), { label: true });

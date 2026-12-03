@@ -47,6 +47,14 @@ export function isPausedValue(value: unknown, scope: PauseScope): boolean {
   return scope === 'extended' ? value !== false : value === true;
 }
 
+/** Whether this user said yes to the experiment prompt (experimentOptIn,
+ *  synced to the backend per signed-in UID). "See more" stays off for them
+ *  so it doesn't change the experience the experiment measures. */
+export async function isExperimentEnrolled(): Promise<boolean> {
+  const data = await chrome.storage.local.get(['experimentOptIn']);
+  return data.experimentOptIn === true;
+}
+
 /** Read whether filtering (phrases + AI detectors) is paused for this site
  *  and pause scope. */
 export async function getFilteringPaused(siteId: SiteId, scope: PauseScope = 'core'): Promise<boolean> {

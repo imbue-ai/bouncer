@@ -422,6 +422,8 @@ export type ContentToBackgroundMessage =
   // quiet: no annoyingProgress messages back to the tab (the feed check-in
   // card asks in the background; progress would drive an open trash-can tooltip).
   | { type: 'suggestAnnoyingReasons'; post: string; imageUrls: string[]; siteId?: SiteId; quiet?: boolean }
+  // Whether "See more" is on for this user (rollout half, not in the experiment).
+  | { type: 'getSeeMoreEnabled' }
   // Topics to suggest under "See more" (the backend's list, cached).
   | { type: 'getSeeMoreSuggestions' }
   // Open the backend connection now, ahead of a likely See-more search.
@@ -620,6 +622,10 @@ export type StorageSchema = SettingsBase & {
   // A mismatch with experimentOptIn / the current UID (failed send, or a
   // sign-in change) is re-sent on the next connection.
   experimentOptInSynced: { uid: string; optIn: boolean };
+  // This user's "See more" A/B arm as the backend's seeMoreArm route last
+  // answered, and for which Firebase UID ('' in the apps); see
+  // isSeeMoreEnabled. Only 'on' (and 'internal') show See more.
+  seeMoreArm: { arm: string; uid: string; fetchedAt: number };
   /** The backend's "See more" topic suggestions, cached (see
    *  getSeeMoreSuggestions in background/index.ts). */
   seeMoreSuggestions: { topics: string[]; fetchedAt: number };

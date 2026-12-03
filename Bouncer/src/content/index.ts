@@ -199,11 +199,16 @@ import {
 
   // See more (injected posts, in-feed cards, the liked-post signal and the
   // sidebar's topic row) is built on the legacy X app's DOM, so it stays off
-  // on x-web; everything it hooks is a no-op until its init runs.
+  // on x-web; everything it hooks is a no-op until its init runs. Only for
+  // the rollout half outside the experiment (isSeeMoreEnabled in the
+  // background); a change, e.g. opting in mid-session, applies on next load.
   if (!isXWebApp()) {
-    initBlueskySeeMore(adapter, { processPost: article => processPost(article) });
-    initFeedCheckin(adapter);
-    initLikedPosts(adapter);
+    void chrome.runtime.sendMessage({ type: 'getSeeMoreEnabled' }).then((reply: { enabled?: boolean } | undefined) => {
+      if (reply?.enabled !== true) return;
+      initBlueskySeeMore(adapter, { processPost: article => processPost(article) });
+      initFeedCheckin(adapter);
+      initLikedPosts(adapter);
+    }).catch(err => console.error('[Bouncer] See more check failed:', err));
   }
 
   initIOS({
