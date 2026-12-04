@@ -64,8 +64,13 @@ export function initUI(deps: ContentUIDeps) {
         dismissGuestLimitPopup();
       }
       if (isAuthenticated) {
-        console.log('[Bouncer] Calling refreshAllFilterBoxes after auth');
-        refreshAllFilterBoxes();
+        // Rebuild once See more has its answer, so the box is drawn once.
+        void (_deps.beforeSignInRefresh?.() ?? Promise.resolve())
+          .catch(err => console.error('[Bouncer] See more check failed:', err))
+          .then(() => {
+            console.log('[Bouncer] Calling refreshAllFilterBoxes after auth');
+            refreshAllFilterBoxes();
+          });
         // Every sign-in path (Google/Apple, anonymous "skip", the settings
         // popup) ends in this broadcast, so it's where new users get the
         // experiment prompt.

@@ -514,7 +514,11 @@ export interface PostState {
   pendingPosts: Set<HTMLElement>;
 }
 
-export interface ContentUIDeps extends PlatformContext, IOSUICallbacks, PostOperations, PostState {}
+export interface ContentUIDeps extends PlatformContext, IOSUICallbacks, PostOperations, PostState {
+  /** Runs before the filter boxes are rebuilt after a sign-in, so See more
+   *  has its answer first and the box is drawn once (content/index.ts). */
+  beforeSignInRefresh?: () => Promise<void>;
+}
 
 export interface IOSDeps {
   adapter: PlatformAdapter;
@@ -623,8 +627,8 @@ export type StorageSchema = SettingsBase & {
   // sign-in change) is re-sent on the next connection.
   experimentOptInSynced: { uid: string; optIn: boolean };
   // This user's "See more" A/B arm as the backend's seeMoreArm route last
-  // answered, and for which Firebase UID ('' in the apps); see
-  // isSeeMoreEnabled. Only 'on' (and 'internal') show See more.
+  // answered, and for which Firebase UID. Only a fallback for when the server
+  // can't be reached (see isSeeMoreEnabled).
   seeMoreArm: { arm: string; uid: string; fetchedAt: number };
   /** The backend's "See more" topic suggestions, cached (see
    *  getSeeMoreSuggestions in background/index.ts). */

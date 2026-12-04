@@ -219,40 +219,31 @@ const choicesPart = (basis: string) => basis.split(SEE_MORE_LIKED_HEADER)[0];
 /** Re-picks if the digest has changed since the last picks (or they're a
  *  day old). Returns the ms until likes-only changes may be picked again,
  *  when that's what held it back. */
-// See more is on for everyone in the iOS/Android apps. On desktop it's an A/B
-// rollout the backend decides (lambda/see_more_arm.py): it answers the
-// seeMoreArm route with this user's arm, cached here for SEE_MORE_ARM_TTL_MS
-// per UID. Experiment participants never get it; the local experimentOptIn
-// check covers an answer the backend hasn't synced yet.
-const SEE_MORE_ARM_TTL_MS = 6 * 60 * 60 * 1000;
+// See more is on for everyone in the iOS/Android apps. On desktop the server
+// decides (lambda/see_more_arm.py, seeMoreArm route): the X page asks at page
+// load and on sign-in, and each answer is asked fresh. The last answer per UID
+// is kept only as a fallback for when the server can't be reached. Signed-out
+// users and experiment participants never get it.
 const SEE_MORE_ARMS_SHOWN = new Set(['on', 'internal', 'mobile']);
-let seeMoreArmInFlight: Promise<string | null> | null = null;
 
 async function isSeeMoreEnabled(): Promise<boolean> {
   if (process.env.HAS_IMBUE_BACKEND !== 'true') return false;
   if (isEmbeddedApp()) return true;
   if (await isExperimentEnrolled()) return false;
-  const arm = await getSeeMoreArm();
+  const uid = await getCurrentUidWhenReady();
+  if (!uid) return false;
+  let arm: string | null;
+  try {
+    // Short: the X page holds the Bouncer box until this answers.
+    const reply = await imbueWebSocket.sendAndAwaitReply({ action: 'seeMoreArm' }, { timeout: 3000 });
+    arm = typeof reply.arm === 'string' ? reply.arm : null;
+    if (arm) await setStorage({ seeMoreArm: { arm, uid, fetchedAt: Date.now() } });
+  } catch (err) {
+    console.error('[See more] arm request failed; using the last answer:', err);
+    const { seeMoreArm } = await getStorage(['seeMoreArm']);
+    arm = seeMoreArm?.uid === uid ? seeMoreArm.arm : null;
+  }
   return arm !== null && SEE_MORE_ARMS_SHOWN.has(arm);
-}
-
-async function getSeeMoreArm(): Promise<string | null> {
-  const uid = await getCurrentUidWhenReady() ?? '';
-  const { seeMoreArm } = await getStorage(['seeMoreArm']);
-  const cached = seeMoreArm?.uid === uid ? seeMoreArm : null;
-  if (cached && Date.now() - cached.fetchedAt < SEE_MORE_ARM_TTL_MS) return cached.arm;
-  seeMoreArmInFlight ??= imbueWebSocket.sendAndAwaitReply({ action: 'seeMoreArm' })
-    .then(async reply => {
-      const arm = typeof reply.arm === 'string' ? reply.arm : null;
-      if (arm) await setStorage({ seeMoreArm: { arm, uid, fetchedAt: Date.now() } });
-      return arm;
-    })
-    .catch((err: unknown) => {
-      console.error('[See more] arm request failed:', err);
-      return cached?.arm ?? null; // a stale arm beats none; none = off
-    })
-    .finally(() => { seeMoreArmInFlight = null; });
-  return seeMoreArmInFlight;
 }
 
 async function refreshSeeMorePicks(): Promise<number | null> {

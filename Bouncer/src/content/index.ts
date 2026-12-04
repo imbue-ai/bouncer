@@ -45,7 +45,7 @@ import {
 } from './ui';
 
 import { formatPostForEvaluation, phraseAddNeedsReEvaluation, isXWebApp } from '../shared/utils';
-import { initBlueskySeeMore, noteTimelinePost, INJECTED_POST_SELECTOR } from './bluesky-see-more';
+import { initBlueskySeeMore, mountSeeMoreRow, noteTimelinePost, INJECTED_POST_SELECTOR } from './bluesky-see-more';
 import { initFeedCheckin, noteCheckinPost } from './feed-checkin';
 import { initLikedPosts } from './liked-posts';
 import {
@@ -176,6 +176,7 @@ import {
   // ==================== Wire up modules ====================
 
   initUI({
+    beforeSignInRefresh: () => decideSeeMore('sign-in'),
     adapter,
     descriptionsKey,
     IS_IOS,
@@ -198,17 +199,41 @@ import {
   });
 
   // See more (injected posts, in-feed cards, the liked-post signal and the
-  // sidebar's topic row) is built on the legacy X app's DOM, so it stays off
-  // on x-web; everything it hooks is a no-op until its init runs. Only for
-  // the rollout half outside the experiment (isSeeMoreEnabled in the
-  // background); a change, e.g. opting in mid-session, applies on next load.
-  if (!isXWebApp()) {
-    void chrome.runtime.sendMessage({ type: 'getSeeMoreEnabled' }).then((reply: { enabled?: boolean } | undefined) => {
-      if (reply?.enabled !== true) return;
-      initBlueskySeeMore(adapter, { processPost: article => processPost(article) });
-      initFeedCheckin(adapter);
-      initLikedPosts(adapter);
-    }).catch(err => console.error('[Bouncer] See more check failed:', err));
+  // Bouncer box's topic row) is built on the legacy X app's DOM, so it stays
+  // off on x-web. Whether this user gets it is the server's call
+  // (isSeeMoreEnabled in the background), asked once at page load and once
+  // on sign-in; the Bouncer box waits for the answer (init below, and
+  // beforeSignInRefresh in ui.ts), so it is drawn once, with or without it.
+  // Turning off mid-session applies on the next load.
+  const SEE_MORE_ANSWER_WAIT_MS = 4000;
+  let seeMoreActive = false;
+
+  // The one way See more turns on: every part of it, including UI built
+  // before it was on.
+  function activateSeeMore(): void {
+    if (seeMoreActive) return;
+    seeMoreActive = true;
+    initBlueskySeeMore(adapter, { processPost: article => processPost(article) });
+    initFeedCheckin(adapter);
+    initLikedPosts(adapter);
+    document.querySelectorAll<HTMLElement>('.bsky-see-more-row').forEach(row => {
+      if (!row.hasChildNodes()) mountSeeMoreRow(row);
+    });
+    for (const article of findPosts()) {
+      noteTimelinePost(article);
+      noteCheckinPost(article);
+    }
+  }
+
+  async function decideSeeMore(trigger: string): Promise<void> {
+    if (seeMoreActive || adapter.siteId !== 'twitter' || isXWebApp()) return;
+    const reply: { enabled?: boolean } | undefined = await Promise.race([
+      chrome.runtime.sendMessage({ type: 'getSeeMoreEnabled' }),
+      new Promise<undefined>(resolve => setTimeout(resolve, SEE_MORE_ANSWER_WAIT_MS)),
+    ]);
+    if (reply?.enabled !== true) return;
+    console.log(`[Bouncer] See more: starting (${trigger})`);
+    activateSeeMore();
   }
 
   initIOS({
@@ -936,6 +961,10 @@ import {
       observePosts();
       processExistingPosts();
     }
+
+    // Filtering is already running; the Bouncer box waits for See more's
+    // answer so it isn't redrawn a moment later.
+    await decideSeeMore('page load').catch(err => console.error('[Bouncer] See more check failed:', err));
 
 
     // Always run the import-code transform, even on pages where filter
