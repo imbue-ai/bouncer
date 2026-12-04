@@ -320,51 +320,89 @@ const spacerOf = (box: HTMLElement): HTMLElement | null => {
   return next instanceof HTMLElement && next.classList.contains(SPACER_CLASS) ? next : null;
 };
 
-// Filter boxes animate every change in their height (smoothResizes).
+// Elements animating every change in their height (smoothResizes).
 const smoothers = new WeakMap<HTMLElement, (fromHeight: number) => void>();
 
-/** Animates every change in a filter box's height, for as long as the box
- *  is on the page: content that arrives late (the update banner, the See
- *  more row filling in) grows it smoothly instead of making it jump. A
- *  change mid-animation retargets from where the box is. Resize
- *  observations land after layout and before paint, so a jump is never
- *  drawn. Heights are border-box (box-sizing is switched while animating,
- *  like the injected posts' slideIn). Returns a function that starts the
- *  box at a given height and grows it to its own (the sign-in swap). */
-function smoothResizes(box: HTMLElement): (fromHeight: number) => void {
-  const existing = smoothers.get(box);
+/** Animates every change in an element's height for as long as it's on the
+ *  page: content that arrives late (the update banner, a card's topic chips)
+ *  grows it smoothly instead of making it jump, and a change mid-animation
+ *  retargets from where it is. Resize observations land after layout and
+ *  before paint, so a jump is never drawn. Heights are border-box, and the
+ *  vertical padding animates with the height (from 0 when growing from 0),
+ *  like the injected posts' slideIn. Returns a function that starts the
+ *  element at a given height and grows it to its own. Used by the filter
+ *  boxes (and their sign-in swap) and the in-feed cards. */
+export function smoothResizes(el: HTMLElement, durationMs = SWAP_MS): (fromHeight: number) => void {
+  const existing = smoothers.get(el);
   if (existing) return existing;
-  let shown = box.offsetHeight;
+  const style = getComputedStyle(el);
+  const padTop = parseFloat(style.paddingTop) || 0;
+  const padBottom = parseFloat(style.paddingBottom) || 0;
+  let shown = el.offsetHeight;
   let anim: Animation | null = null;
-  // The height the content wants: while animating, the box's own height is
-  // the animated one; with overflow hidden, scrollHeight is still the content.
-  const natural = () => (anim ? box.scrollHeight + box.offsetHeight - box.clientHeight : box.offsetHeight);
+  // The height the content wants. While animating, the element's height and
+  // padding are the animated ones; with overflow hidden, scrollHeight still
+  // covers the content, at the current padding.
+  const natural = () => {
+    if (!anim) return el.offsetHeight;
+    const now = getComputedStyle(el);
+    const padNow = (parseFloat(now.paddingTop) || 0) + (parseFloat(now.paddingBottom) || 0);
+    return el.scrollHeight - padNow + padTop + padBottom + el.offsetHeight - el.clientHeight;
+  };
   const animateTo = (from: number, target: number) => {
+    const now = getComputedStyle(el);
+    const fromPad = from === 0
+      ? { paddingTop: '0px', paddingBottom: '0px' }
+      : { paddingTop: now.paddingTop, paddingBottom: now.paddingBottom };
     anim?.cancel();
     shown = target;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    box.style.overflow = 'hidden';
-    box.style.boxSizing = 'border-box';
-    const current = box.animate([{ height: `${from}px` }, { height: `${target}px` }], { duration: SWAP_MS, easing: SWAP_EASING });
+    el.style.overflow = 'hidden';
+    el.style.boxSizing = 'border-box';
+    const current = el.animate(
+      [{ height: `${from}px`, ...fromPad }, { height: `${target}px`, paddingTop: `${padTop}px`, paddingBottom: `${padBottom}px` }],
+      { duration: durationMs, easing: SWAP_EASING },
+    );
     anim = current;
     current.finished.then(() => {
       if (anim !== current) return;
       anim = null;
-      box.style.overflow = '';
-      box.style.boxSizing = '';
-      shown = box.offsetHeight;
+      el.style.overflow = '';
+      el.style.boxSizing = '';
+      shown = el.offsetHeight;
     }, () => { /* cancelled: retargeted */ });
   };
   const observer = new ResizeObserver(() => {
-    if (!box.isConnected) { observer.disconnect(); smoothers.delete(box); return; }
+    if (!el.isConnected) { observer.disconnect(); smoothers.delete(el); return; }
     const target = natural();
-    if (target === shown) return;
-    animateTo(anim ? box.getBoundingClientRect().height : shown, target);
+    if (Math.abs(target - shown) < 0.5) return;
+    animateTo(anim ? el.getBoundingClientRect().height : shown, target);
   });
-  observer.observe(box);
+  observer.observe(el);
   const startFrom = (fromHeight: number) => animateTo(fromHeight, natural());
-  smoothers.set(box, startFrom);
+  smoothers.set(el, startFrom);
   return startFrom;
+}
+
+// Same timing as the injected "See more" posts' slideIn.
+const FEED_INTRO_MS = 450;
+
+/** Brings an in-feed card in like an injected "See more" post: the gap
+ *  opens, the card slides in and fades up, then a brief blue highlight.
+ *  The gap grows through smoothResizes, so content that fills the card in
+ *  afterwards (topic chips) keeps growing it smoothly. */
+export function growIntoFeed(el: HTMLElement): void {
+  smoothResizes(el, FEED_INTRO_MS)(0);
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const easing = SWAP_EASING;
+  el.animate(
+    [{ transform: 'translateX(-24px)', opacity: 0 }, { transform: 'translateX(0)', opacity: 1 }],
+    { duration: FEED_INTRO_MS, delay: FEED_INTRO_MS / 3, easing, fill: 'backwards' },
+  );
+  el.animate(
+    [{ backgroundColor: 'rgba(29, 155, 240, 0.12)' }, { backgroundColor: 'rgba(29, 155, 240, 0)' }],
+    { duration: 1600, delay: FEED_INTRO_MS, easing: 'ease-out' },
+  );
 }
 
 /** Replaces the filter boxes in one graceful step, for the sign-in redraw:

@@ -37,12 +37,12 @@ import { getDescriptions, getStorage, setStorage } from '../shared/storage';
 import { SEE_MORE_TOPICS_KEY, roundRobin } from '../shared/bluesky';
 import { formatPostForEvaluation, isEmbeddedApp } from '../shared/utils';
 import {
-  addTopic, removeTopic, isInjectedPost, isTopicLoading, onTopicLoadingChange, INJECTED_POST_SELECTOR, getTopicSuggestions, slideIn,
+  addTopic, removeTopic, isInjectedPost, isTopicLoading, onTopicLoadingChange, INJECTED_POST_SELECTOR, getTopicSuggestions,
   warmBackend,
 } from './bluesky-see-more';
 import { bouncePost } from './bounce-quote';
 import {
-  addFilterPhrase, removeFilterPhrase, getFilteredPosts, toggleFilteredTab, updateFilteredToggleButtons,
+  addFilterPhrase, removeFilterPhrase, getFilteredPosts, toggleFilteredTab, updateFilteredToggleButtons, growIntoFeed,
 } from './ui';
 
 // Posts between cards: FIRST_EVERY after the startup card, up to MAX_EVERY.
@@ -390,8 +390,8 @@ function placeCard(key: string, cell: HTMLElement, opts: { kind?: CardKind; abov
   if (opts.above) card.dataset.slot = 'above';
   attachCard(card, cell);
   // Enters like a "See more" post (only when first placed, not when X
-  // remounts its tweet).
-  slideIn(card);
+  // remounts its tweet), growing smoothly as its content fills in.
+  growIntoFeed(card);
   console.log(`[Checkin] ${kind} card placed ${opts.above ? 'above' : 'under'} ${key}`);
   if (onHomeTimeline()) nextKind = NEXT_KIND[kind];
 }
