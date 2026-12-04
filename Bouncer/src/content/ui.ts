@@ -299,30 +299,35 @@ async function skipSignIn(btn?: HTMLButtonElement) {
  *  has its answer for the new user, so the box is drawn with or without it
  *  (beforeSignInRefresh in content/index.ts). */
 function refreshFilterBoxesAfterSignIn(): void {
+  const t0 = performance.now();
   void (_deps.beforeSignInRefresh?.() ?? Promise.resolve())
     .catch(err => console.error('[Bouncer] See more check failed:', err))
     .then(() => {
-      console.log('[Bouncer] Refreshing filter boxes after sign-in');
-      return swapFilterBoxes();
+      console.log(`[Bouncer] Sign-in: See more answer after ${Math.round(performance.now() - t0)} ms; swapping filter boxes`);
+      return swapFilterBoxes(t0);
     })
     .catch(err => console.error('[Bouncer] Filter box swap failed:', err));
 }
 
 const FILTER_BOX_CLASSES = ['filter-phrases-sidebar', 'filter-phrases-bottom', 'filter-phrases-mobile', 'filter-phrases-banner'];
 const SPACER_CLASS = 'filter-phrases-sidebar-spacer';
-const SWAP_QUIET_MS = 150;     // no changes inside the new box for this long = rendered
-const SWAP_MAX_WAIT_MS = 2000; // swap anyway after this
-const SWAP_FADE_OUT_MS = 120;
-const SWAP_GROW_MS = 260;
+const SWAP_BUILD_MAX_MS = 2000; // swap anyway if building hangs
+const SWAP_MS = 200;
 const SWAP_EASING = 'cubic-bezier(0.2, 0, 0, 1)';
+
+const spacerOf = (box: HTMLElement): HTMLElement | null => {
+  const next = box.nextElementSibling;
+  return next instanceof HTMLElement && next.classList.contains(SPACER_CLASS) ? next : null;
+};
 
 /** Replaces the filter boxes in one graceful step, for the sign-in redraw:
  *  the new boxes are built collapsed and invisible next to the old ones
- *  (the inject passes run as usual), and once nothing inside them has
- *  changed for SWAP_QUIET_MS — every async piece has rendered — each old box
- *  fades out and its new one grows from the old height to its own while
- *  fading in. If no new box gets built, the old ones are left as they were. */
-async function swapFilterBoxes(): Promise<void> {
+ *  (the usual inject passes, awaited, so they're complete), then each old
+ *  box fades out while its new one grows from the old height to its own and
+ *  fades in. Fixed boxes (the sidebar's) cross-fade in place; a box in the
+ *  page flow fades out first, so the page never holds both. If no new box
+ *  gets built, the old ones stay as they were. */
+async function swapFilterBoxes(t0: number): Promise<void> {
   const boxClass = (el: Element) => FILTER_BOX_CLASSES.find(c => el.classList.contains(c));
   const leaving = [...document.querySelectorAll<HTMLElement>(FILTER_BOX_CLASSES.map(c => `.${c}`).join(', '))]
     .map(el => ({ el, cls: boxClass(el)! }));
@@ -335,7 +340,6 @@ async function swapFilterBoxes(): Promise<void> {
 
   const arriving: HTMLElement[] = [];
   const hiddenSpacers: HTMLElement[] = [];
-  let lastChange = performance.now();
   const hide = (node: Node) => {
     if (!(node instanceof HTMLElement)) return;
     if (boxClass(node) && !node.classList.contains('filter-phrases-leaving')) {
@@ -350,64 +354,56 @@ async function swapFilterBoxes(): Promise<void> {
   };
   // Mutation callbacks run before the next paint, so a new box is never
   // seen before it's hidden.
-  const watcher = new MutationObserver(records => {
-    for (const r of records) {
-      r.addedNodes.forEach(hide);
-      if (arriving.some(box => box.contains(r.target))) lastChange = performance.now();
-    }
-  });
-  watcher.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+  const watcher = new MutationObserver(records => records.forEach(r => r.addedNodes.forEach(hide)));
+  watcher.observe(document.body, { childList: true, subtree: true });
 
-  if (_deps.adapter.filterBoxPlacement === 'banner') {
-    injectBannerFilterBox();
-  } else {
-    injectFilterPhrasesInput();
-    injectBottomFilterBox();
-    injectMobileFilterBox();
-  }
+  const built = _deps.adapter.filterBoxPlacement === 'banner'
+    ? Promise.resolve(injectBannerFilterBox())
+    : Promise.all([injectFilterPhrasesInputImpl(), injectBottomFilterBoxImpl(), injectMobileFilterBoxImpl()]);
+  await Promise.race([built, new Promise(resolve => setTimeout(resolve, SWAP_BUILD_MAX_MS))]);
+  watcher.takeRecords().forEach(r => r.addedNodes.forEach(hide));
+  watcher.disconnect();
   if (isAuthenticated && !guestLimitReached && _deps.processExistingPosts) {
     _deps.processExistingPosts();
   }
-
-  const start = performance.now();
-  await new Promise<void>(resolve => {
-    const check = () => {
-      const now = performance.now();
-      if ((arriving.length && now - lastChange >= SWAP_QUIET_MS) || now - start >= SWAP_MAX_WAIT_MS) resolve();
-      else setTimeout(check, 50);
-    };
-    setTimeout(check, SWAP_QUIET_MS);
-  });
-  watcher.disconnect();
+  console.log(`[Bouncer] Sign-in: filter boxes built at ${Math.round(performance.now() - t0)} ms`);
 
   if (!arriving.length) {
     for (const { el } of leaving) el.classList.remove('filter-phrases-leaving');
     return;
   }
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  await Promise.all(leaving.map(async ({ el, cls }) => {
-    const box = arriving.find(b => b.classList.contains(cls));
-    const from = el.getBoundingClientRect().height;
-    if (!reduceMotion) {
-      await el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SWAP_FADE_OUT_MS, easing: 'ease-out', fill: 'forwards' }).finished;
-    }
-    if (box) box.style.height = `${from}px`;
-    el.remove();
-  }));
-  for (const spacer of hiddenSpacers) spacer.style.display = '';
   await Promise.all(arriving.map(async box => {
-    const from = box.offsetHeight;
+    const old = leaving.find(l => l.cls === boxClass(box))?.el;
+    const from = old ? old.getBoundingClientRect().height : 0;
+    if (old && getComputedStyle(old).position !== 'fixed' && !reduceMotion) {
+      await old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SWAP_MS / 2, easing: 'ease-out', fill: 'forwards' }).finished;
+    }
     box.style.height = '';
     const to = box.offsetHeight;
+    // The new spacer takes over from the old one at the same height (the
+    // box starts at the old height), then follows the box as it grows.
+    const oldSpacer = old ? spacerOf(old) : null;
+    if (oldSpacer) oldSpacer.style.display = 'none';
+    const newSpacer = spacerOf(box);
+    if (newSpacer && hiddenSpacers.includes(newSpacer)) newSpacer.style.display = '';
     box.style.visibility = '';
-    if (!reduceMotion) {
+    if (reduceMotion) {
+      old?.remove();
+    } else {
+      if (old?.isConnected) {
+        void old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SWAP_MS, easing: 'ease-out', fill: 'forwards' })
+          .finished.then(() => old.remove(), () => old.remove());
+      }
       await box.animate(
         [{ height: `${from}px`, opacity: 0 }, { height: `${to}px`, opacity: 1 }],
-        { duration: SWAP_GROW_MS, easing: SWAP_EASING },
+        { duration: SWAP_MS, easing: SWAP_EASING },
       ).finished;
     }
     box.style.overflow = '';
   }));
+  for (const { el } of leaving) if (el.isConnected && !arriving.some(b => boxClass(b) === boxClass(el))) el.remove();
+  console.log(`[Bouncer] Sign-in: filter boxes revealed at ${Math.round(performance.now() - t0)} ms`);
 }
 
 function refreshAllFilterBoxes() {

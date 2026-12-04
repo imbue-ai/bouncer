@@ -113,6 +113,8 @@ setOnIdentityChanged(() => {
   // The reconnect's onConnected hook re-sends the experiment answer under
   // the new UID (see syncExperimentOptIn).
   void imbueWebSocket.reconnect();
+  const uid = getCurrentUid();
+  seeMoreAnswerOnSignIn = uid ? { uid, enabled: isSeeMoreEnabled().catch(() => false) } : null;
   // Keep the uninstall URL's UID in sync with the new identity (e.g.
   // anonymous -> Google sign-in), so uninstall logs attribute to the right user.
   updateUninstallUrl();
@@ -225,6 +227,11 @@ const choicesPart = (basis: string) => basis.split(SEE_MORE_LIKED_HEADER)[0];
 // is kept only as a fallback for when the server can't be reached. Signed-out
 // users and experiment participants never get it.
 const SEE_MORE_ARMS_SHOWN = new Set(['on', 'internal', 'mobile']);
+
+// A sign-in asks the server for the new user's See more answer right away
+// (setOnIdentityChanged), so the X page's ask on the authStateChanged that
+// follows finds it already on its way. Used once.
+let seeMoreAnswerOnSignIn: { uid: string; enabled: Promise<boolean> } | null = null;
 
 async function isSeeMoreEnabled(): Promise<boolean> {
   if (process.env.HAS_IMBUE_BACKEND !== 'true') return false;
@@ -542,8 +549,12 @@ async function handleMessage(
       }
       return { ok: true };
 
-    case 'getSeeMoreEnabled':
+    case 'getSeeMoreEnabled': {
+      const early = seeMoreAnswerOnSignIn;
+      seeMoreAnswerOnSignIn = null;
+      if (early && early.uid === getCurrentUid()) return { enabled: await early.enabled };
       return { enabled: await isSeeMoreEnabled() };
+    }
 
     case 'getSeeMoreSuggestions': {
       const topics = await getSeeMoreSuggestions();
