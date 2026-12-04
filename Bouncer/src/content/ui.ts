@@ -64,13 +64,7 @@ export function initUI(deps: ContentUIDeps) {
         dismissGuestLimitPopup();
       }
       if (isAuthenticated) {
-        // Rebuild once See more has its answer, so the box is drawn once.
-        void (_deps.beforeSignInRefresh?.() ?? Promise.resolve())
-          .catch(err => console.error('[Bouncer] See more check failed:', err))
-          .then(() => {
-            console.log('[Bouncer] Calling refreshAllFilterBoxes after auth');
-            refreshAllFilterBoxes();
-          });
+        refreshFilterBoxesAfterSignIn();
         // Every sign-in path (Google/Apple, anonymous "skip", the settings
         // popup) ends in this broadcast, so it's where new users get the
         // experiment prompt.
@@ -241,7 +235,7 @@ async function launchSignIn(btn?: HTMLButtonElement) {
       isAnonymous = false;
       guestLimitReached = false;
       dismissGuestLimitPopup();
-      refreshAllFilterBoxes();
+      refreshFilterBoxesAfterSignIn();
       maybeShowExperimentPrompt('signIn').catch(err =>
         console.error('[Bouncer] Experiment prompt failed:', err));
     }
@@ -281,7 +275,7 @@ async function skipSignIn(btn?: HTMLButtonElement) {
       isAuthenticated = true;
       isAnonymous = true;
       dismissGuestLimitPopup();
-      refreshAllFilterBoxes();
+      refreshFilterBoxesAfterSignIn();
       maybeShowExperimentPrompt('signIn').catch(err =>
         console.error('[Bouncer] Experiment prompt failed:', err));
     } else {
@@ -297,6 +291,19 @@ async function skipSignIn(btn?: HTMLButtonElement) {
 // Query the DOM directly instead of relying on module-local references so we
 // also clean up stale nodes left by a previous content-script injection
 // (Safari re-injects when the user changes per-site permissions).
+/** The one way the filter boxes are redrawn after a sign-in (the buttons'
+ *  own success paths and the authStateChanged broadcast): once See more has
+ *  its answer for the new user, so the box is drawn once, with or without
+ *  it (beforeSignInRefresh in content/index.ts). */
+function refreshFilterBoxesAfterSignIn(): void {
+  void (_deps.beforeSignInRefresh?.() ?? Promise.resolve())
+    .catch(err => console.error('[Bouncer] See more check failed:', err))
+    .then(() => {
+      console.log('[Bouncer] Refreshing filter boxes after sign-in');
+      refreshAllFilterBoxes();
+    });
+}
+
 function refreshAllFilterBoxes() {
   const existing = document.querySelectorAll(
     '.filter-phrases-sidebar, .filter-phrases-bottom, .filter-phrases-mobile, .filter-phrases-banner'
