@@ -622,6 +622,9 @@ export type StorageSchema = SettingsBase & {
   // Seeded to 0 by onInstalled on a fresh install; absent for installs that
   // predate the prompt, which aren't gated. Stops at the limit.
   experimentPromptPostsSeen: number;
+  // Set on a fresh install: the first Home page load with See more on puts a
+  // See more card above the first tweet in view, then clears it.
+  seeMoreIntroPending: boolean;
   // The answer the backend last acknowledged, and for which Firebase UID.
   // A mismatch with experimentOptIn / the current UID (failed send, or a
   // sign-in change) is re-sent on the next connection.

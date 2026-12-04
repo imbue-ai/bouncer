@@ -1253,6 +1253,10 @@ chrome.runtime.onInstalled.addListener((details) => {
         // Hold the experiment opt-in prompt until the new user has viewed
         // its first posts (see maybeShowExperimentPrompt in content/ui.ts).
         experimentPromptPostsSeen: 0,
+        // The first Home page load with See more on opens with a See more
+        // card above the first tweet (see placeStartupCard in
+        // content/feed-checkin.ts), once.
+        seeMoreIntroPending: true,
         // One-time "activate other platforms?" popup, shown on x.com ahead
         // of (and independent of) the sign-in gate — but only in the tab
         // created below (see claimPlatformOnboarding). Never set when the

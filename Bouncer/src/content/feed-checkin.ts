@@ -33,7 +33,7 @@
 // (keepCardVisible), which keeps it in the same spot on screen.
 
 import type { FilteredPost, PlatformAdapter, PostContent } from '../types';
-import { getDescriptions, getStorage } from '../shared/storage';
+import { getDescriptions, getStorage, setStorage } from '../shared/storage';
 import { SEE_MORE_TOPICS_KEY, roundRobin } from '../shared/bluesky';
 import { formatPostForEvaluation, isEmbeddedApp } from '../shared/utils';
 import {
@@ -81,6 +81,9 @@ let tweetsSince = 0;
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- read by the backoff (STEP_EVERY), off for now
 let cardsPlaced = 0;              // since the startup card
 let startupScheduled = false;
+// A fresh install's first Home startup card is a See more card above the
+// first tweet in view (seeMoreIntroPending; see placeStartupCard).
+let introPending = false;
 const checkinEvery = () => Math.min(MAX_EVERY, FIRST_EVERY /* + STEP_EVERY * cardsPlaced */);
 let slot: { key: string; cell: HTMLElement } | null = null;
 // Placed cards by the tweet they hang off (below it, or above it once
@@ -100,6 +103,7 @@ const galleries = new Map<HTMLElement, { counted: string[]; more: boolean }>();
 export function initFeedCheckin(platformAdapter: PlatformAdapter): void {
   if (platformAdapter.siteId !== 'twitter') return;
   adapter = platformAdapter;
+  void getStorage(['seeMoreIntroPending']).then(d => { introPending = d.seeMoreIntroPending === true; });
   onTopicLoadingChange(syncTopicChipsLoading);
   document.addEventListener('bouncer:filtered-count-changed', syncGalleries);
   console.log('[Checkin] enabled');
@@ -338,6 +342,18 @@ function placeStartupCard(triesLeft: number): void {
     seen.add(cell);
     cells.push(cell);
   }
+  if (introPending && onHomeTimeline()) {
+    const top = cells.find(c => c.getBoundingClientRect().bottom > HEADER_PX && canHost(c));
+    if (top) {
+      introPending = false;
+      void setStorage({ seeMoreIntroPending: false });
+      if (slot) releaseSlot(false);
+      placeCard(hostKeyOf(top)!, top, { kind: 'seeMore', above: true });
+      tweetsSince = 0;
+      console.log(`[Checkin] first-install See more card placed; next in ${checkinEvery()} posts`);
+      return;
+    }
+  }
   const fold = cells.findIndex(c => c.getBoundingClientRect().bottom >= window.innerHeight);
   if (fold === -1) {
     // Not a screenful of tweets yet.
@@ -354,8 +370,8 @@ function placeStartupCard(triesLeft: number): void {
   console.log(`[Checkin] startup card placed; next in ${checkinEvery()} posts`);
 }
 
-function placeCard(key: string, cell: HTMLElement): void {
-  let kind: CardKind = onHomeTimeline() ? nextKind : 'filter';
+function placeCard(key: string, cell: HTMLElement, opts: { kind?: CardKind; above?: boolean } = {}): void {
+  let kind: CardKind = opts.kind ?? (onHomeTimeline() ? nextKind : 'filter');
   // Not enough newly filtered posts for a gallery: a filter card instead.
   if (kind === 'filtered' && unseenFiltered().length < GALLERY_MIN_NEW) kind = 'filter';
   let card: HTMLElement;
@@ -371,8 +387,9 @@ function placeCard(key: string, cell: HTMLElement): void {
     card = renderSeeMoreCard(key);
   }
   cards.set(key, card);
+  if (opts.above) card.dataset.slot = 'above';
   attachCard(card, cell);
-  console.log(`[Checkin] ${kind} card placed under ${key}`);
+  console.log(`[Checkin] ${kind} card placed ${opts.above ? 'above' : 'under'} ${key}`);
   if (onHomeTimeline()) nextKind = NEXT_KIND[kind];
 }
 
