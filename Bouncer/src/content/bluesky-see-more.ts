@@ -1719,13 +1719,13 @@ const LIGHTBOX_ICONS = {
 
 /** `postUrl` makes the images open a full-screen preview on click, the way a
  *  tweet's photos do: X's own photo viewer (…/status/<id>/photo/N) for X
- *  posts, Bouncer's lightbox for Bluesky ones, and a video play in place.
- *  Without it (quoted posts, where X opens the quoted post instead) clicks
- *  fall through, and a video shows as its poster. So does a video that
- *  can't play. */
+ *  posts, Bouncer's lightbox for Bluesky ones. Without it (quoted posts,
+ *  where X opens the quoted post instead) clicks fall through. A video plays
+ *  in place either way (quoted ones too, as on X); one that can't play
+ *  shows as its poster. */
 function renderMedia(post: Pick<BskyFeedPost, 'images' | 'isVideo' | 'videoUrl' | 'isGif' | 'external'> & { source?: SeeMoreSource }, postUrl?: string): HTMLElement | null {
   const { videoUrl } = post;
-  if (postUrl && post.isVideo && videoUrl && post.images.length) {
+  if (post.isVideo && videoUrl && post.images.length) {
     return renderVideo({ images: post.images, isGif: post.isGif, videoUrl }, () => renderMedia({ ...post, videoUrl: null }, postUrl)!);
   }
   if (post.images.length) {

@@ -1512,17 +1512,19 @@ async function generateCandidatePhrases(postText: string, imageUrls: string[], c
 
 // ==================== Feed check-in suggestions ====================
 
-// The feed check-in card's prompt: topics and tones in equal measure, each
-// line labeled so the card can balance them. The trash-can keeps
-// generateCandidatePhrases' prompt. Mirrors the backend's
-// build_checkin_suggest_messages (lambda/tweet_filter.py), which the Imbue
-// model gets instead.
-const CHECKIN_PER_KIND = 4;
+// The feed check-in card's prompt: the trash-can's ask (what makes the post
+// grating, as specifically as possible) from an easily offended reader, each
+// line labeled tone or topic so the card can lead with tones. Tones may name
+// the subject ("political mockery"); a bare subject is a topic. Mirrors the
+// backend's build_checkin_suggest_messages (lambda/tweet_filter.py), which
+// the Imbue model gets instead.
+const CHECKIN_TONES = 5;
+const CHECKIN_TOPICS = 3;
 const CHECKIN_SUGGEST_PROMPT = (hasImages: boolean) =>
-  `Given a social media post, suggest filter phrases (1-3 words each) that someone might add to hide posts like this one. Give exactly ${CHECKIN_PER_KIND} of each of two kinds:
-- topic: the subject the post is about, as a broad, familiar category people filter (for example dating, politics, crypto, sports betting, celebrity gossip). Name what it is about, not how it is written.
-- tone: an inherently negative descriptor of how it is written or the behavior it shows: a word that is a put-down on its own, even out of context (for example profane, shrill, smug, preachy, whiny, outrage bait, humblebragging). Pick these as an extremely nitpicky, easily offended reader who finds something to object to in every post would: seize on any hint of something grating and name it bluntly. Never a neutral subject word (like construction or artificial intelligence); that is a topic.
-Only use an example if it genuinely fits the post. Each phrase must still work as a category: if another model were asked "does this post relate to [phrase]?", it would say yes. Within each kind, put the best fit first.${hasImages ? ' Consider BOTH the text and any attached images.' : ''} Output exactly ${2 * CHECKIN_PER_KIND} lines and nothing else: the ${CHECKIN_PER_KIND} topics first, each as "topic: <phrase>", then the ${CHECKIN_PER_KIND} tones, each as "tone: <phrase>".`;
+  `Given a social media post, suggest exactly ${CHECKIN_TONES + CHECKIN_TOPICS} filter phrases (1-3 words each) that someone might add to hide posts like this one. Pick them as an extremely nitpicky, easily offended reader who finds something to object to in every post would: focus on what makes this post grating or unwelcome, and make each phrase as specific to it as possible. The sharpest phrases pair what the post is about with what is wrong with it. Label each phrase as one of two kinds:
+- tone: the phrase itself is a put-down. It names something grating about how the post is written or how the poster behaves, and may name the subject too (for example political mockery, partisan bickering, crypto shilling, smug humblebragging, whiny venting).
+- topic: a plain subject with no judgment in it (for example politics, crypto, sports betting).
+Give ${CHECKIN_TONES} tones and ${CHECKIN_TOPICS} topics. Only use an example if it genuinely fits the post. Each phrase must still work as a category: if another model were asked "does this post relate to [phrase]?", it would say yes.${hasImages ? ' Consider BOTH the text and any attached images.' : ''} Output exactly ${CHECKIN_TONES + CHECKIN_TOPICS} lines and nothing else: the tones first, best fit first, each as "tone: <phrase>", then the topics, each as "topic: <phrase>".`;
 
 export interface CheckinSuggestions { topics: string[]; tones: string[] }
 
