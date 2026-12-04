@@ -101,6 +101,13 @@ export function getCurrentUid(): string | null {
   return currentUser?.uid ?? null;
 }
 
+// Like getCurrentUid, but waits for auth to restore first (null only when
+// signed out).
+export async function getCurrentUidWhenReady(): Promise<string | null> {
+  await authReadyPromise;
+  return currentUser?.uid ?? null;
+}
+
 // ==================== Interactive sign-in ====================
 
 // Sign out

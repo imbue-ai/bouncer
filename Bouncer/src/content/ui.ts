@@ -2,7 +2,8 @@
 
 import { toBlob } from 'html-to-image';
 import { asyncHandler } from '../shared/async';
-import { cleanReasoning, escapeHtml, formatPostForEvaluation, parseHTML, GUEST_FILTER_LIMIT, AI_DETECTION_SEED_PHRASE } from '../shared/utils';
+import { cleanReasoning, escapeHtml, formatPostForEvaluation, parseHTML, GUEST_FILTER_LIMIT, AI_DETECTION_SEED_PHRASE, isXWebApp } from '../shared/utils';
+import { injectedPostSource, mountSeeMoreRow } from './bluesky-see-more';
 import { decideFilterRemoval, AI_DETECTOR_CATEGORIES } from '../shared/filter-removal';
 import { init as initPopup } from '../popup/index';
 import {
@@ -63,8 +64,7 @@ export function initUI(deps: ContentUIDeps) {
         dismissGuestLimitPopup();
       }
       if (isAuthenticated) {
-        console.log('[Bouncer] Calling refreshAllFilterBoxes after auth');
-        refreshAllFilterBoxes();
+        refreshFilterBoxesAfterSignIn();
         // Every sign-in path (Google/Apple, anonymous "skip", the settings
         // popup) ends in this broadcast, so it's where new users get the
         // experiment prompt.
@@ -235,7 +235,8 @@ async function launchSignIn(btn?: HTMLButtonElement) {
       isAnonymous = false;
       guestLimitReached = false;
       dismissGuestLimitPopup();
-      refreshAllFilterBoxes();
+      // No redraw here: the authStateChanged broadcast that every sign-in
+      // ends in is the one thing that redraws the boxes.
       maybeShowExperimentPrompt('signIn').catch(err =>
         console.error('[Bouncer] Experiment prompt failed:', err));
     }
@@ -275,7 +276,8 @@ async function skipSignIn(btn?: HTMLButtonElement) {
       isAuthenticated = true;
       isAnonymous = true;
       dismissGuestLimitPopup();
-      refreshAllFilterBoxes();
+      // No redraw here: the authStateChanged broadcast that every sign-in
+      // ends in is the one thing that redraws the boxes.
       maybeShowExperimentPrompt('signIn').catch(err =>
         console.error('[Bouncer] Experiment prompt failed:', err));
     } else {
@@ -291,6 +293,202 @@ async function skipSignIn(btn?: HTMLButtonElement) {
 // Query the DOM directly instead of relying on module-local references so we
 // also clean up stale nodes left by a previous content-script injection
 // (Safari re-injects when the user changes per-site permissions).
+/** Redraws the filter boxes after a sign-in. Called only from the
+ *  authStateChanged broadcast, which every sign-in path (the box's buttons,
+ *  the settings popup) ends in, so a sign-in redraws once: after See more
+ *  has its answer for the new user, so the box is drawn with or without it
+ *  (beforeSignInRefresh in content/index.ts). */
+function refreshFilterBoxesAfterSignIn(): void {
+  const t0 = performance.now();
+  void (_deps.beforeSignInRefresh?.() ?? Promise.resolve())
+    .catch(err => console.error('[Bouncer] See more check failed:', err))
+    .then(() => {
+      console.log(`[Bouncer] Sign-in: See more answer after ${Math.round(performance.now() - t0)} ms; swapping filter boxes`);
+      return swapFilterBoxes(t0);
+    })
+    .catch(err => console.error('[Bouncer] Filter box swap failed:', err));
+}
+
+const FILTER_BOX_CLASSES = ['filter-phrases-sidebar', 'filter-phrases-bottom', 'filter-phrases-mobile', 'filter-phrases-banner'];
+const SPACER_CLASS = 'filter-phrases-sidebar-spacer';
+const SWAP_BUILD_MAX_MS = 2000; // swap anyway if building hangs
+const SWAP_MS = 200;
+const SWAP_EASING = 'cubic-bezier(0.2, 0, 0, 1)';
+
+const spacerOf = (box: HTMLElement): HTMLElement | null => {
+  const next = box.nextElementSibling;
+  return next instanceof HTMLElement && next.classList.contains(SPACER_CLASS) ? next : null;
+};
+
+// Elements animating every change in their height (smoothResizes).
+const smoothers = new WeakMap<HTMLElement, (fromHeight: number) => void>();
+
+/** Animates every change in an element's height for as long as it's on the
+ *  page: content that arrives late (the update banner, a card's topic chips)
+ *  grows it smoothly instead of making it jump, and a change mid-animation
+ *  retargets from where it is. Resize observations land after layout and
+ *  before paint, so a jump is never drawn. Heights are border-box, and the
+ *  vertical padding animates with the height (from 0 when growing from 0),
+ *  like the injected posts' slideIn. Returns a function that starts the
+ *  element at a given height and grows it to its own. Used by the filter
+ *  boxes (and their sign-in swap) and the in-feed cards. */
+export function smoothResizes(el: HTMLElement, durationMs = SWAP_MS): (fromHeight: number) => void {
+  const existing = smoothers.get(el);
+  if (existing) return existing;
+  const style = getComputedStyle(el);
+  const padTop = parseFloat(style.paddingTop) || 0;
+  const padBottom = parseFloat(style.paddingBottom) || 0;
+  let shown = el.offsetHeight;
+  let anim: Animation | null = null;
+  // The height the content wants. While animating, the element's height and
+  // padding are the animated ones; with overflow hidden, scrollHeight still
+  // covers the content, at the current padding.
+  const natural = () => {
+    if (!anim) return el.offsetHeight;
+    const now = getComputedStyle(el);
+    const padNow = (parseFloat(now.paddingTop) || 0) + (parseFloat(now.paddingBottom) || 0);
+    return el.scrollHeight - padNow + padTop + padBottom + el.offsetHeight - el.clientHeight;
+  };
+  const animateTo = (from: number, target: number) => {
+    const now = getComputedStyle(el);
+    const fromPad = from === 0
+      ? { paddingTop: '0px', paddingBottom: '0px' }
+      : { paddingTop: now.paddingTop, paddingBottom: now.paddingBottom };
+    anim?.cancel();
+    shown = target;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    el.style.overflow = 'hidden';
+    el.style.boxSizing = 'border-box';
+    const current = el.animate(
+      [{ height: `${from}px`, ...fromPad }, { height: `${target}px`, paddingTop: `${padTop}px`, paddingBottom: `${padBottom}px` }],
+      { duration: durationMs, easing: SWAP_EASING },
+    );
+    anim = current;
+    current.finished.then(() => {
+      if (anim !== current) return;
+      anim = null;
+      el.style.overflow = '';
+      el.style.boxSizing = '';
+      shown = el.offsetHeight;
+    }, () => { /* cancelled: retargeted */ });
+  };
+  const observer = new ResizeObserver(() => {
+    if (!el.isConnected) { observer.disconnect(); smoothers.delete(el); return; }
+    const target = natural();
+    if (Math.abs(target - shown) < 0.5) return;
+    animateTo(anim ? el.getBoundingClientRect().height : shown, target);
+  });
+  observer.observe(el);
+  const startFrom = (fromHeight: number) => animateTo(fromHeight, natural());
+  smoothers.set(el, startFrom);
+  return startFrom;
+}
+
+// Same timing as the injected "See more" posts' slideIn.
+const FEED_INTRO_MS = 450;
+
+/** Brings an in-feed card in like an injected "See more" post: the gap
+ *  opens, the card slides in and fades up, then a brief blue highlight.
+ *  The gap grows through smoothResizes, so content that fills the card in
+ *  afterwards (topic chips) keeps growing it smoothly. */
+export function growIntoFeed(el: HTMLElement): void {
+  smoothResizes(el, FEED_INTRO_MS)(0);
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const easing = SWAP_EASING;
+  el.animate(
+    [{ transform: 'translateX(-24px)', opacity: 0 }, { transform: 'translateX(0)', opacity: 1 }],
+    { duration: FEED_INTRO_MS, delay: FEED_INTRO_MS / 3, easing, fill: 'backwards' },
+  );
+  el.animate(
+    [{ backgroundColor: 'rgba(29, 155, 240, 0.12)' }, { backgroundColor: 'rgba(29, 155, 240, 0)' }],
+    { duration: 1600, delay: FEED_INTRO_MS, easing: 'ease-out' },
+  );
+}
+
+/** Replaces the filter boxes in one graceful step, for the sign-in redraw:
+ *  the new boxes are built collapsed and invisible next to the old ones
+ *  (the usual inject passes, awaited, so they're complete), then each old
+ *  box fades out while its new one grows from the old height to its own and
+ *  fades in. Fixed boxes (the sidebar's) cross-fade in place; a box in the
+ *  page flow fades out first, so the page never holds both. If no new box
+ *  gets built, the old ones stay as they were. */
+async function swapFilterBoxes(t0: number): Promise<void> {
+  const boxClass = (el: Element) => FILTER_BOX_CLASSES.find(c => el.classList.contains(c));
+  const leaving = [...document.querySelectorAll<HTMLElement>(FILTER_BOX_CLASSES.map(c => `.${c}`).join(', '))]
+    .map(el => ({ el, cls: boxClass(el)! }));
+  // Mark the old boxes leaving (their classes, and so their layout, stay):
+  // the inject passes don't adopt a leaving box, so new ones get built.
+  for (const { el } of leaving) el.classList.add('filter-phrases-leaving');
+  filterPhrasesContainer = null;
+  bottomFilterContainer = null;
+  mobileFilterContainer = null;
+
+  const arriving: HTMLElement[] = [];
+  const hiddenSpacers: HTMLElement[] = [];
+  const hide = (node: Node) => {
+    if (!(node instanceof HTMLElement)) return;
+    if (boxClass(node) && !node.classList.contains('filter-phrases-leaving')) {
+      arriving.push(node);
+      node.style.visibility = 'hidden';
+      node.style.height = '0px';
+      node.style.overflow = 'hidden';
+    } else if (node.classList.contains(SPACER_CLASS) && arriving.includes(node.previousElementSibling as HTMLElement)) {
+      hiddenSpacers.push(node);
+      node.style.display = 'none';
+    }
+  };
+  // Mutation callbacks run before the next paint, so a new box is never
+  // seen before it's hidden.
+  const watcher = new MutationObserver(records => records.forEach(r => r.addedNodes.forEach(hide)));
+  watcher.observe(document.body, { childList: true, subtree: true });
+
+  const built = _deps.adapter.filterBoxPlacement === 'banner'
+    ? Promise.resolve(injectBannerFilterBox())
+    : Promise.all([injectFilterPhrasesInputImpl(), injectBottomFilterBoxImpl(), injectMobileFilterBoxImpl()]);
+  await Promise.race([built, new Promise(resolve => setTimeout(resolve, SWAP_BUILD_MAX_MS))]);
+  watcher.takeRecords().forEach(r => r.addedNodes.forEach(hide));
+  watcher.disconnect();
+  if (isAuthenticated && !guestLimitReached && _deps.processExistingPosts) {
+    _deps.processExistingPosts();
+  }
+  console.log(`[Bouncer] Sign-in: filter boxes built at ${Math.round(performance.now() - t0)} ms`);
+
+  if (!arriving.length) {
+    for (const { el } of leaving) el.classList.remove('filter-phrases-leaving');
+    return;
+  }
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  await Promise.all(arriving.map(async box => {
+    const old = leaving.find(l => l.cls === boxClass(box))?.el;
+    const from = old ? old.getBoundingClientRect().height : 0;
+    if (old && getComputedStyle(old).position !== 'fixed' && !reduceMotion) {
+      await old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SWAP_MS / 2, easing: 'ease-out', fill: 'forwards' }).finished;
+    }
+    box.style.height = '';
+    // The new spacer takes over from the old one at the same height (the
+    // box starts at the old height), then follows the box as it grows.
+    const oldSpacer = old ? spacerOf(old) : null;
+    if (oldSpacer) oldSpacer.style.display = 'none';
+    const newSpacer = spacerOf(box);
+    if (newSpacer && hiddenSpacers.includes(newSpacer)) newSpacer.style.display = '';
+    box.style.visibility = '';
+    if (reduceMotion) {
+      old?.remove();
+      box.style.overflow = '';
+    } else {
+      if (old?.isConnected) {
+        void old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SWAP_MS, easing: 'ease-out', fill: 'forwards' })
+          .finished.then(() => old.remove(), () => old.remove());
+      }
+      box.style.overflow = '';
+      smoothResizes(box)(from);
+      await box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SWAP_MS, easing: SWAP_EASING }).finished;
+    }
+  }));
+  for (const { el } of leaving) if (el.isConnected && !arriving.some(b => boxClass(b) === boxClass(el))) el.remove();
+  console.log(`[Bouncer] Sign-in: filter boxes revealed at ${Math.round(performance.now() - t0)} ms`);
+}
+
 function refreshAllFilterBoxes() {
   const existing = document.querySelectorAll(
     '.filter-phrases-sidebar, .filter-phrases-bottom, .filter-phrases-mobile, .filter-phrases-banner'
@@ -931,7 +1129,7 @@ export function setKeepOnlyMode(on: boolean) {
   // The cycling placeholder examples are mode-specific (things to remove vs
   // things to keep) — swap the track contents in place. Both phrase sets have
   // the same count, so the shared keyframes keep lining up mid-animation.
-  document.querySelectorAll<HTMLElement>('.filter-placeholder-track').forEach(track => {
+  document.querySelectorAll<HTMLElement>('.filter-placeholder-track:not(.bsky-see-more-track)').forEach(track => {
     track.replaceChildren(parseHTML(placeholderTrackItemsHTML()));
   });
   // Mirrors the class buildFilterContainerHTML sets at render time; CSS in
@@ -1013,6 +1211,7 @@ function buildFilterContainerHTML(showSignOut = false, initial: FilterContainerI
           <button class="filter-paused-play-btn" type="button" aria-label="Resume filtering">${playIconSVG}</button>
         </div>
       </div>
+      ${_deps.adapter.siteId === 'twitter' ? '<div class="bsky-see-more-row"></div>' : ''}
       ${guestTrialNoticeHTML()}
       <div class="filter-model-loading" style="display: none;">
         <div class="model-loading-text">Loading model...</div>
@@ -1149,11 +1348,11 @@ export function injectFilterPhrasesInput(): void {
   void injectFilterPhrasesInputImpl();
 }
 async function injectFilterPhrasesInputImpl() {
-  const existingInDom = document.querySelectorAll('.filter-phrases-sidebar').length;
+  const existingInDom = document.querySelectorAll('.filter-phrases-sidebar:not(.filter-phrases-leaving)').length;
   // Adopt any existing node in the DOM (may have been created by a previous
   // content-script injection whose module state is gone).
   if (!filterPhrasesContainer || !filterPhrasesContainer.isConnected) {
-    filterPhrasesContainer = document.querySelector<HTMLElement>('.filter-phrases-sidebar');
+    filterPhrasesContainer = document.querySelector<HTMLElement>('.filter-phrases-sidebar:not(.filter-phrases-leaving)');
   }
   if (filterPhrasesContainer && filterPhrasesContainer.isConnected) {
     console.log('[Bouncer] injectFilterPhrasesInput: adopting existing box (DOM count=', existingInDom, ')');
@@ -1346,6 +1545,9 @@ function setupFilterBoxEventHandlers(container: HTMLElement) {
   // click would toggle the filtered modal on then immediately off.
   if ((container as HTMLElement & { __ffWired?: boolean }).__ffWired) return;
   (container as HTMLElement & { __ffWired?: boolean }).__ffWired = true;
+  smoothResizes(container);
+  const seeMoreRow = container.querySelector<HTMLElement>('.bsky-see-more-row');
+  if (seeMoreRow) mountSeeMoreRow(seeMoreRow);
 
   const phrasesListContainer = container.querySelector('.filter-phrases-list')!;
   const input = container.querySelector<HTMLTextAreaElement>('.filter-phrases-input')!;
@@ -1593,10 +1795,10 @@ export function injectBottomFilterBox(): void {
 }
 async function injectBottomFilterBoxImpl() {
   if (_deps.IS_IOS) return;
-  const existingInDom = document.querySelectorAll('.filter-phrases-bottom').length;
+  const existingInDom = document.querySelectorAll('.filter-phrases-bottom:not(.filter-phrases-leaving)').length;
   // Adopt any existing node left by a previous injection
   if (!bottomFilterContainer || !bottomFilterContainer.isConnected) {
-    bottomFilterContainer = document.querySelector<HTMLElement>('.filter-phrases-bottom');
+    bottomFilterContainer = document.querySelector<HTMLElement>('.filter-phrases-bottom:not(.filter-phrases-leaving)');
   }
   if (bottomFilterContainer && bottomFilterContainer.isConnected) {
     console.log('[Bouncer] injectBottomFilterBox: adopting existing box (DOM count=', existingInDom, ')');
@@ -1692,10 +1894,10 @@ export function injectMobileFilterBox(): void {
 }
 async function injectMobileFilterBoxImpl() {
   if (_deps.IS_IOS) return;
-  const existingInDom = document.querySelectorAll('.filter-phrases-mobile').length;
+  const existingInDom = document.querySelectorAll('.filter-phrases-mobile:not(.filter-phrases-leaving)').length;
   // Adopt any existing node left by a previous injection
   if (!mobileFilterContainer || !mobileFilterContainer.isConnected) {
-    mobileFilterContainer = document.querySelector<HTMLElement>('.filter-phrases-mobile');
+    mobileFilterContainer = document.querySelector<HTMLElement>('.filter-phrases-mobile:not(.filter-phrases-leaving)');
   }
   if (mobileFilterContainer && mobileFilterContainer.isConnected) {
     console.log('[Bouncer] injectMobileFilterBox: adopting existing box (DOM count=', existingInDom, ')');
@@ -1793,7 +1995,7 @@ export function injectBannerFilterBox() {
 
   // Adopt any existing banner from a prior content-script injection
   if (!filterPhrasesContainer || !filterPhrasesContainer.isConnected) {
-    filterPhrasesContainer = document.querySelector<HTMLElement>('.filter-phrases-banner');
+    filterPhrasesContainer = document.querySelector<HTMLElement>('.filter-phrases-banner:not(.filter-phrases-leaving)');
   }
   if (filterPhrasesContainer && filterPhrasesContainer.isConnected) {
     updateBannerFilterVisibility();
@@ -2007,7 +2209,6 @@ async function openComposerOnMobile(file: File, shareCode: string, packName?: st
 // its composer — the Post modal and the quote composer alike — is a plain
 // <textarea> inside a [role="dialog"], with the media <input type="file"> in
 // the same dialog. `legacySelector` is used unchanged on the legacy app.
-const isXWebApp = () => document.documentElement.hasAttribute('data-app-version');
 
 export function waitForComposerTextbox<T extends HTMLElement>(legacySelector: string, timeoutMs: number): Promise<T | null> {
   return waitForElement<T>(isXWebApp() ? '[role="dialog"] textarea' : legacySelector, timeoutMs);
@@ -3436,7 +3637,10 @@ export function renderFilteredPostsView(container: Element) {
   // Render posts in reverse order (newest first); YouTube uses video lockups,
   // every other platform uses the tweet-style card.
   [...filteredPosts].reverse().forEach((post) => {
-    postsContainer.appendChild(isYouTube ? buildYouTubeCard(post) : buildTwitterCard(post));
+    const card = isYouTube ? buildYouTubeCard(post) : buildTwitterCard(post);
+    // Lets the feed's filtered-posts gallery scroll the panel to a post.
+    card.dataset.filteredKey = post.post.postUrl || post.evaluationText.substring(0, 200);
+    postsContainer.appendChild(card);
   });
 }
 
@@ -4444,9 +4648,11 @@ async function ensureFilterRepliesEnabled(article: HTMLElement) {
 
 // Append the "Quote tweet" toggle row to the bottom of the why-annoying
 // tooltip — X only: the bounce-quote flow drives X's composer, and without
-// the row applyBounceAction never quotes.
-function appendQuoteToggleRow(tooltip: HTMLElement): void {
+// the row applyBounceAction never quotes. Not on an injected Bluesky post,
+// which X can't quote.
+function appendQuoteToggleRow(tooltip: HTMLElement, article: HTMLElement): void {
   if (_deps.adapter.siteId !== 'twitter') return;
+  if (injectedPostSource(article) === 'bluesky') return;
   tooltip.appendChild(buildQuoteToggleRow());
 }
 
@@ -4647,7 +4853,7 @@ export function addWhyAnnoyingButton(article: HTMLElement) {
     if (!alreadyDone) {
       // Still loading — show spinner while we wait
       tooltip.replaceChildren(parseHTML(`<div class="ff-annoying-spinner"><div class="ff-spinner-dot"></div><div class="ff-spinner-dot"></div><div class="ff-spinner-dot"></div></div><span class="ff-annoying-thinking">Diagnosing annoyances</span><div class="ff-progress-bar"><div class="ff-progress-track"><div class="ff-progress-fill" data-stage="0"></div></div></div><a href="#" class="ff-missed-link">This should already be filtered</a>`));
-      appendQuoteToggleRow(tooltip);
+      appendQuoteToggleRow(tooltip, article);
 
       const progressListener = (message: { type: string; verified: number }) => {
         if (message.type === 'annoyingProgress') {
@@ -4782,7 +4988,7 @@ export function addWhyAnnoyingButton(article: HTMLElement) {
         }).catch(err => console.error('[Bouncer] missed flow error:', err));
       });
       tooltip.appendChild(missedLink);
-      appendQuoteToggleRow(tooltip);
+      appendQuoteToggleRow(tooltip, article);
 
     // Reposition after content change (height may differ from spinner)
     requestAnimationFrame(positionTooltip);

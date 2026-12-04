@@ -253,8 +253,13 @@ const BouncerTwitterAdapter = class TwitterAdapter implements PlatformAdapter {
     const { imageUrls, hasPotentialMedia } = this._extractMedia(article);
     const repostHeader = this._getRepostHeader(article);
 
+    // The quote card's own media (also in imageUrls), so xstream can tell a
+    // quote tweet's images from the quoted tweet's.
+    const quoteCardEl = tweetTextEls.length > 1 ? tweetTextEls[1].closest('[role="link"]') : null;
+    const quotedImageUrls = quoteCardEl ? this._mediaUrls(quoteCardEl).filter(u => imageUrls.includes(u)) : [];
+
     return {
-      text, author, handle, avatarUrl, timeText, textHtml, quote, postUrl, imageUrls,
+      text, author, handle, avatarUrl, timeText, textHtml, quote, postUrl, imageUrls, quotedImageUrls,
       hasMediaContainer: hasPotentialMedia,
       isRepost: repostHeader !== null,
       repostHeader,
@@ -346,33 +351,7 @@ const BouncerTwitterAdapter = class TwitterAdapter implements PlatformAdapter {
   }
 
   private _extractMedia(article: HTMLElement): { imageUrls: string[]; hasPotentialMedia: boolean } {
-    const imageEls = article.querySelectorAll('img[src*="pbs.twimg.com/media"]');
-    const imageUrls: string[] = [];
-    imageEls.forEach(img => {
-      let url = (img as HTMLImageElement).src;
-      if (url.includes('?')) {
-        url = url.split('?')[0] + '?format=jpg&name=medium';
-      }
-      if (!imageUrls.includes(url)) {
-        imageUrls.push(url);
-      }
-    });
-
-    const videoEls = article.querySelectorAll('video[poster]');
-    videoEls.forEach(video => {
-      const posterUrl = (video as HTMLVideoElement).poster;
-      if (posterUrl && !imageUrls.includes(posterUrl)) {
-        imageUrls.push(posterUrl);
-      }
-    });
-
-    const videoThumbEls = article.querySelectorAll('img[src*="pbs.twimg.com/ext_tw_video_thumb"], img[src*="pbs.twimg.com/amplify_video_thumb"]');
-    videoThumbEls.forEach(img => {
-      const url = (img as HTMLImageElement).src;
-      if (!imageUrls.includes(url)) {
-        imageUrls.push(url);
-      }
-    });
+    const imageUrls = this._mediaUrls(article);
 
     const hasMediaContainer = article.querySelector(this._xweb
       // x-web: media press target, photo permalink, video thumbnail.
@@ -559,6 +538,20 @@ const BouncerTwitterAdapter = class TwitterAdapter implements PlatformAdapter {
     return this.getPostUrl(article) || article.querySelector(this.selectors.textContent)?.textContent?.substring(0, 200) || '';
   }
 
+  /** Photo, video-poster and video-thumbnail URLs under `root`, deduped. */
+  _mediaUrls(root: Element): string[] {
+    const urls: string[] = [];
+    const add = (url: string) => { if (url && !urls.includes(url)) urls.push(url); };
+    root.querySelectorAll('img[src*="pbs.twimg.com/media"]').forEach(img => {
+      const src = (img as HTMLImageElement).src;
+      add(src.includes('?') ? src.split('?')[0] + '?format=jpg&name=medium' : src);
+    });
+    root.querySelectorAll('video[poster]').forEach(video => add((video as HTMLVideoElement).poster));
+    root.querySelectorAll('img[src*="pbs.twimg.com/ext_tw_video_thumb"], img[src*="pbs.twimg.com/amplify_video_thumb"]')
+      .forEach(img => add((img as HTMLImageElement).src));
+    return urls;
+  }
+
   getPostContainer(article: HTMLElement): HTMLElement {
     if (this._xweb) return article.closest<HTMLElement>('li') || article;
     return article.closest<HTMLElement>('[data-testid="cellInnerDiv"]') || article;
@@ -593,6 +586,11 @@ const BouncerTwitterAdapter = class TwitterAdapter implements PlatformAdapter {
       this._hideCell(sibling);
       sibling = sibling.nextElementSibling as HTMLElement | null;
     }
+  }
+
+  threadContinuesBelow(cellInnerDiv: Element): boolean {
+    const next = cellInnerDiv.nextElementSibling;
+    return this._continuesThread(cellInnerDiv) || (next !== null && this._isReplyInThread(next));
   }
 
   /** x-web's timeline is virtualized: rows are absolutely positioned from
@@ -674,16 +672,31 @@ const BouncerTwitterAdapter = class TwitterAdapter implements PlatformAdapter {
   }
 
   /**
-   * Detect if a cellInnerDiv is a threaded reply to the tweet above it.
-   * article[role="article"] > div:nth-child(2) > div > div:first-child > div
-   * has 2 children when the tweet is part of a thread, otherwise fewer.
+   * Detect if a cellInnerDiv is a threaded reply to the tweet above it: the
+   * row above the avatar (article > div:last-child > div > div:first-child >
+   * div) holds the thread line coming down from the tweet above, so it has 2
+   * children instead of 1. div:last-child, not nth-child(2): the article's
+   * leading empty div is only there on some tweets.
    */
   _isReplyInThread(cellInnerDiv: Element) {
     const article = cellInnerDiv.querySelector(this.selectors.post);
     if (!article) return false;
 
-    const col = article.querySelector(':scope > div:nth-child(2) > div > div:first-child > div');
+    const col = article.querySelector(':scope > div:last-child > div > div:first-child > div');
     return col !== null && col.children.length === 2;
+  }
+
+  /**
+   * Detect if a cellInnerDiv's tweet continues into a threaded reply below it:
+   * its avatar column has the thread line under the avatar. Unlike checking
+   * the next cell with _isReplyInThread, this works before X renders the reply.
+   */
+  _continuesThread(cellInnerDiv: Element) {
+    const article = cellInnerDiv.querySelector(this.selectors.post);
+    if (!article) return false;
+
+    const avatarCol = article.querySelector(':scope > div:last-child > div > div:last-child > div:first-child');
+    return avatarCol !== null && avatarCol.children.length > 1;
   }
 
   getThemeMode(): 'light' | 'dim' | 'dark' {
@@ -885,6 +898,7 @@ const BouncerTwitterAdapter = class TwitterAdapter implements PlatformAdapter {
       quote,
       postUrl: data.postUrl || null,
       imageUrls: allImageUrls,
+      quotedImageUrls: data.quotedTweet?.imageUrls?.length ? [...data.quotedTweet.imageUrls] : undefined,
       hasMediaContainer: allImageUrls.length > 0,
       fromStore: true,
       mediaBlurred: data.mediaBlurred || false,
