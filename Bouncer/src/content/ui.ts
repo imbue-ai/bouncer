@@ -326,9 +326,9 @@ async function swapFilterBoxes(): Promise<void> {
   const boxClass = (el: Element) => FILTER_BOX_CLASSES.find(c => el.classList.contains(c));
   const leaving = [...document.querySelectorAll<HTMLElement>(FILTER_BOX_CLASSES.map(c => `.${c}`).join(', '))]
     .map(el => ({ el, cls: boxClass(el)! }));
-  // The inject passes adopt any box carrying its placement class; retire
-  // the old ones so new boxes get built.
-  for (const { el, cls } of leaving) el.classList.replace(cls, 'filter-phrases-leaving');
+  // Mark the old boxes leaving (their classes, and so their layout, stay):
+  // the inject passes don't adopt a leaving box, so new ones get built.
+  for (const { el } of leaving) el.classList.add('filter-phrases-leaving');
   filterPhrasesContainer = null;
   bottomFilterContainer = null;
   mobileFilterContainer = null;
@@ -338,7 +338,7 @@ async function swapFilterBoxes(): Promise<void> {
   let lastChange = performance.now();
   const hide = (node: Node) => {
     if (!(node instanceof HTMLElement)) return;
-    if (boxClass(node)) {
+    if (boxClass(node) && !node.classList.contains('filter-phrases-leaving')) {
       arriving.push(node);
       node.style.visibility = 'hidden';
       node.style.height = '0px';
@@ -381,7 +381,7 @@ async function swapFilterBoxes(): Promise<void> {
   watcher.disconnect();
 
   if (!arriving.length) {
-    for (const { el, cls } of leaving) el.classList.replace('filter-phrases-leaving', cls);
+    for (const { el } of leaving) el.classList.remove('filter-phrases-leaving');
     return;
   }
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1269,11 +1269,11 @@ export function injectFilterPhrasesInput(): void {
   void injectFilterPhrasesInputImpl();
 }
 async function injectFilterPhrasesInputImpl() {
-  const existingInDom = document.querySelectorAll('.filter-phrases-sidebar').length;
+  const existingInDom = document.querySelectorAll('.filter-phrases-sidebar:not(.filter-phrases-leaving)').length;
   // Adopt any existing node in the DOM (may have been created by a previous
   // content-script injection whose module state is gone).
   if (!filterPhrasesContainer || !filterPhrasesContainer.isConnected) {
-    filterPhrasesContainer = document.querySelector<HTMLElement>('.filter-phrases-sidebar');
+    filterPhrasesContainer = document.querySelector<HTMLElement>('.filter-phrases-sidebar:not(.filter-phrases-leaving)');
   }
   if (filterPhrasesContainer && filterPhrasesContainer.isConnected) {
     console.log('[Bouncer] injectFilterPhrasesInput: adopting existing box (DOM count=', existingInDom, ')');
@@ -1715,10 +1715,10 @@ export function injectBottomFilterBox(): void {
 }
 async function injectBottomFilterBoxImpl() {
   if (_deps.IS_IOS) return;
-  const existingInDom = document.querySelectorAll('.filter-phrases-bottom').length;
+  const existingInDom = document.querySelectorAll('.filter-phrases-bottom:not(.filter-phrases-leaving)').length;
   // Adopt any existing node left by a previous injection
   if (!bottomFilterContainer || !bottomFilterContainer.isConnected) {
-    bottomFilterContainer = document.querySelector<HTMLElement>('.filter-phrases-bottom');
+    bottomFilterContainer = document.querySelector<HTMLElement>('.filter-phrases-bottom:not(.filter-phrases-leaving)');
   }
   if (bottomFilterContainer && bottomFilterContainer.isConnected) {
     console.log('[Bouncer] injectBottomFilterBox: adopting existing box (DOM count=', existingInDom, ')');
@@ -1814,10 +1814,10 @@ export function injectMobileFilterBox(): void {
 }
 async function injectMobileFilterBoxImpl() {
   if (_deps.IS_IOS) return;
-  const existingInDom = document.querySelectorAll('.filter-phrases-mobile').length;
+  const existingInDom = document.querySelectorAll('.filter-phrases-mobile:not(.filter-phrases-leaving)').length;
   // Adopt any existing node left by a previous injection
   if (!mobileFilterContainer || !mobileFilterContainer.isConnected) {
-    mobileFilterContainer = document.querySelector<HTMLElement>('.filter-phrases-mobile');
+    mobileFilterContainer = document.querySelector<HTMLElement>('.filter-phrases-mobile:not(.filter-phrases-leaving)');
   }
   if (mobileFilterContainer && mobileFilterContainer.isConnected) {
     console.log('[Bouncer] injectMobileFilterBox: adopting existing box (DOM count=', existingInDom, ')');
@@ -1915,7 +1915,7 @@ export function injectBannerFilterBox() {
 
   // Adopt any existing banner from a prior content-script injection
   if (!filterPhrasesContainer || !filterPhrasesContainer.isConnected) {
-    filterPhrasesContainer = document.querySelector<HTMLElement>('.filter-phrases-banner');
+    filterPhrasesContainer = document.querySelector<HTMLElement>('.filter-phrases-banner:not(.filter-phrases-leaving)');
   }
   if (filterPhrasesContainer && filterPhrasesContainer.isConnected) {
     updateBannerFilterVisibility();
