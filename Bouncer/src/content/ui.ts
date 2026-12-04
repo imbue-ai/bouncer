@@ -303,8 +303,111 @@ function refreshFilterBoxesAfterSignIn(): void {
     .catch(err => console.error('[Bouncer] See more check failed:', err))
     .then(() => {
       console.log('[Bouncer] Refreshing filter boxes after sign-in');
-      refreshAllFilterBoxes();
-    });
+      return swapFilterBoxes();
+    })
+    .catch(err => console.error('[Bouncer] Filter box swap failed:', err));
+}
+
+const FILTER_BOX_CLASSES = ['filter-phrases-sidebar', 'filter-phrases-bottom', 'filter-phrases-mobile', 'filter-phrases-banner'];
+const SPACER_CLASS = 'filter-phrases-sidebar-spacer';
+const SWAP_QUIET_MS = 150;     // no changes inside the new box for this long = rendered
+const SWAP_MAX_WAIT_MS = 2000; // swap anyway after this
+const SWAP_FADE_OUT_MS = 120;
+const SWAP_GROW_MS = 260;
+const SWAP_EASING = 'cubic-bezier(0.2, 0, 0, 1)';
+
+/** Replaces the filter boxes in one graceful step, for the sign-in redraw:
+ *  the new boxes are built collapsed and invisible next to the old ones
+ *  (the inject passes run as usual), and once nothing inside them has
+ *  changed for SWAP_QUIET_MS — every async piece has rendered — each old box
+ *  fades out and its new one grows from the old height to its own while
+ *  fading in. If no new box gets built, the old ones are left as they were. */
+async function swapFilterBoxes(): Promise<void> {
+  const boxClass = (el: Element) => FILTER_BOX_CLASSES.find(c => el.classList.contains(c));
+  const leaving = [...document.querySelectorAll<HTMLElement>(FILTER_BOX_CLASSES.map(c => `.${c}`).join(', '))]
+    .map(el => ({ el, cls: boxClass(el)! }));
+  // The inject passes adopt any box carrying its placement class; retire
+  // the old ones so new boxes get built.
+  for (const { el, cls } of leaving) el.classList.replace(cls, 'filter-phrases-leaving');
+  filterPhrasesContainer = null;
+  bottomFilterContainer = null;
+  mobileFilterContainer = null;
+
+  const arriving: HTMLElement[] = [];
+  const hiddenSpacers: HTMLElement[] = [];
+  let lastChange = performance.now();
+  const hide = (node: Node) => {
+    if (!(node instanceof HTMLElement)) return;
+    if (boxClass(node)) {
+      arriving.push(node);
+      node.style.visibility = 'hidden';
+      node.style.height = '0px';
+      node.style.overflow = 'hidden';
+    } else if (node.classList.contains(SPACER_CLASS) && arriving.includes(node.previousElementSibling as HTMLElement)) {
+      hiddenSpacers.push(node);
+      node.style.display = 'none';
+    }
+  };
+  // Mutation callbacks run before the next paint, so a new box is never
+  // seen before it's hidden.
+  const watcher = new MutationObserver(records => {
+    for (const r of records) {
+      r.addedNodes.forEach(hide);
+      if (arriving.some(box => box.contains(r.target))) lastChange = performance.now();
+    }
+  });
+  watcher.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+
+  if (_deps.adapter.filterBoxPlacement === 'banner') {
+    injectBannerFilterBox();
+  } else {
+    injectFilterPhrasesInput();
+    injectBottomFilterBox();
+    injectMobileFilterBox();
+  }
+  if (isAuthenticated && !guestLimitReached && _deps.processExistingPosts) {
+    _deps.processExistingPosts();
+  }
+
+  const start = performance.now();
+  await new Promise<void>(resolve => {
+    const check = () => {
+      const now = performance.now();
+      if ((arriving.length && now - lastChange >= SWAP_QUIET_MS) || now - start >= SWAP_MAX_WAIT_MS) resolve();
+      else setTimeout(check, 50);
+    };
+    setTimeout(check, SWAP_QUIET_MS);
+  });
+  watcher.disconnect();
+
+  if (!arriving.length) {
+    for (const { el, cls } of leaving) el.classList.replace('filter-phrases-leaving', cls);
+    return;
+  }
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  await Promise.all(leaving.map(async ({ el, cls }) => {
+    const box = arriving.find(b => b.classList.contains(cls));
+    const from = el.getBoundingClientRect().height;
+    if (!reduceMotion) {
+      await el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SWAP_FADE_OUT_MS, easing: 'ease-out', fill: 'forwards' }).finished;
+    }
+    if (box) box.style.height = `${from}px`;
+    el.remove();
+  }));
+  for (const spacer of hiddenSpacers) spacer.style.display = '';
+  await Promise.all(arriving.map(async box => {
+    const from = box.offsetHeight;
+    box.style.height = '';
+    const to = box.offsetHeight;
+    box.style.visibility = '';
+    if (!reduceMotion) {
+      await box.animate(
+        [{ height: `${from}px`, opacity: 0 }, { height: `${to}px`, opacity: 1 }],
+        { duration: SWAP_GROW_MS, easing: SWAP_EASING },
+      ).finished;
+    }
+    box.style.overflow = '';
+  }));
 }
 
 function refreshAllFilterBoxes() {

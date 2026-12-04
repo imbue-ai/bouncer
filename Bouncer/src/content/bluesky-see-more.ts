@@ -1068,7 +1068,7 @@ function introducePost(topic: string): boolean {
 }
 
 /** Open a gap next to the host tweet and slide the post into it. */
-function slideIn(root: HTMLElement): void {
+export function slideIn(root: HTMLElement): void {
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const style = getComputedStyle(root);
   const full = { height: `${root.offsetHeight}px`, paddingTop: style.paddingTop, paddingBottom: style.paddingBottom };

@@ -37,7 +37,7 @@ import { getDescriptions, getStorage, setStorage } from '../shared/storage';
 import { SEE_MORE_TOPICS_KEY, roundRobin } from '../shared/bluesky';
 import { formatPostForEvaluation, isEmbeddedApp } from '../shared/utils';
 import {
-  addTopic, removeTopic, isInjectedPost, isTopicLoading, onTopicLoadingChange, INJECTED_POST_SELECTOR, getTopicSuggestions,
+  addTopic, removeTopic, isInjectedPost, isTopicLoading, onTopicLoadingChange, INJECTED_POST_SELECTOR, getTopicSuggestions, slideIn,
   warmBackend,
 } from './bluesky-see-more';
 import { bouncePost } from './bounce-quote';
@@ -389,6 +389,9 @@ function placeCard(key: string, cell: HTMLElement, opts: { kind?: CardKind; abov
   cards.set(key, card);
   if (opts.above) card.dataset.slot = 'above';
   attachCard(card, cell);
+  // Enters like a "See more" post (only when first placed, not when X
+  // remounts its tweet).
+  slideIn(card);
   console.log(`[Checkin] ${kind} card placed ${opts.above ? 'above' : 'under'} ${key}`);
   if (onHomeTimeline()) nextKind = NEXT_KIND[kind];
 }
