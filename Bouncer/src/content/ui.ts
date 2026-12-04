@@ -291,17 +291,25 @@ async function skipSignIn(btn?: HTMLButtonElement) {
 // Query the DOM directly instead of relying on module-local references so we
 // also clean up stale nodes left by a previous content-script injection
 // (Safari re-injects when the user changes per-site permissions).
+// The sign-in redraw in progress, shared: a button sign-in triggers it twice
+// (the button's own success path, then the authStateChanged broadcast).
+let signInRedraw: Promise<void> | null = null;
+const SIGN_IN_REDRAW_WINDOW_MS = 3000;
+
 /** The one way the filter boxes are redrawn after a sign-in (the buttons'
  *  own success paths and the authStateChanged broadcast): once See more has
  *  its answer for the new user, so the box is drawn once, with or without
- *  it (beforeSignInRefresh in content/index.ts). */
+ *  it (beforeSignInRefresh in content/index.ts). Triggers arriving while one
+ *  is pending, or just after it, share it instead of redrawing again. */
 function refreshFilterBoxesAfterSignIn(): void {
-  void (_deps.beforeSignInRefresh?.() ?? Promise.resolve())
+  if (signInRedraw) return;
+  signInRedraw = (_deps.beforeSignInRefresh?.() ?? Promise.resolve())
     .catch(err => console.error('[Bouncer] See more check failed:', err))
     .then(() => {
       console.log('[Bouncer] Refreshing filter boxes after sign-in');
       refreshAllFilterBoxes();
     });
+  void signInRedraw.then(() => setTimeout(() => { signInRedraw = null; }, SIGN_IN_REDRAW_WINDOW_MS));
 }
 
 function refreshAllFilterBoxes() {
