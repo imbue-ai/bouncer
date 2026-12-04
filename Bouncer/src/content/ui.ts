@@ -320,6 +320,53 @@ const spacerOf = (box: HTMLElement): HTMLElement | null => {
   return next instanceof HTMLElement && next.classList.contains(SPACER_CLASS) ? next : null;
 };
 
+// Filter boxes animate every change in their height (smoothResizes).
+const smoothers = new WeakMap<HTMLElement, (fromHeight: number) => void>();
+
+/** Animates every change in a filter box's height, for as long as the box
+ *  is on the page: content that arrives late (the update banner, the See
+ *  more row filling in) grows it smoothly instead of making it jump. A
+ *  change mid-animation retargets from where the box is. Resize
+ *  observations land after layout and before paint, so a jump is never
+ *  drawn. Heights are border-box (box-sizing is switched while animating,
+ *  like the injected posts' slideIn). Returns a function that starts the
+ *  box at a given height and grows it to its own (the sign-in swap). */
+function smoothResizes(box: HTMLElement): (fromHeight: number) => void {
+  const existing = smoothers.get(box);
+  if (existing) return existing;
+  let shown = box.offsetHeight;
+  let anim: Animation | null = null;
+  // The height the content wants: while animating, the box's own height is
+  // the animated one; with overflow hidden, scrollHeight is still the content.
+  const natural = () => (anim ? box.scrollHeight + box.offsetHeight - box.clientHeight : box.offsetHeight);
+  const animateTo = (from: number, target: number) => {
+    anim?.cancel();
+    shown = target;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    box.style.overflow = 'hidden';
+    box.style.boxSizing = 'border-box';
+    const current = box.animate([{ height: `${from}px` }, { height: `${target}px` }], { duration: SWAP_MS, easing: SWAP_EASING });
+    anim = current;
+    current.finished.then(() => {
+      if (anim !== current) return;
+      anim = null;
+      box.style.overflow = '';
+      box.style.boxSizing = '';
+      shown = box.offsetHeight;
+    }, () => { /* cancelled: retargeted */ });
+  };
+  const observer = new ResizeObserver(() => {
+    if (!box.isConnected) { observer.disconnect(); smoothers.delete(box); return; }
+    const target = natural();
+    if (target === shown) return;
+    animateTo(anim ? box.getBoundingClientRect().height : shown, target);
+  });
+  observer.observe(box);
+  const startFrom = (fromHeight: number) => animateTo(fromHeight, natural());
+  smoothers.set(box, startFrom);
+  return startFrom;
+}
+
 /** Replaces the filter boxes in one graceful step, for the sign-in redraw:
  *  the new boxes are built collapsed and invisible next to the old ones
  *  (the usual inject passes, awaited, so they're complete), then each old
@@ -380,7 +427,6 @@ async function swapFilterBoxes(t0: number): Promise<void> {
       await old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SWAP_MS / 2, easing: 'ease-out', fill: 'forwards' }).finished;
     }
     box.style.height = '';
-    const to = box.offsetHeight;
     // The new spacer takes over from the old one at the same height (the
     // box starts at the old height), then follows the box as it grows.
     const oldSpacer = old ? spacerOf(old) : null;
@@ -390,17 +436,16 @@ async function swapFilterBoxes(t0: number): Promise<void> {
     box.style.visibility = '';
     if (reduceMotion) {
       old?.remove();
+      box.style.overflow = '';
     } else {
       if (old?.isConnected) {
         void old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SWAP_MS, easing: 'ease-out', fill: 'forwards' })
           .finished.then(() => old.remove(), () => old.remove());
       }
-      await box.animate(
-        [{ height: `${from}px`, opacity: 0 }, { height: `${to}px`, opacity: 1 }],
-        { duration: SWAP_MS, easing: SWAP_EASING },
-      ).finished;
+      box.style.overflow = '';
+      smoothResizes(box)(from);
+      await box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SWAP_MS, easing: SWAP_EASING }).finished;
     }
-    box.style.overflow = '';
   }));
   for (const { el } of leaving) if (el.isConnected && !arriving.some(b => boxClass(b) === boxClass(el))) el.remove();
   console.log(`[Bouncer] Sign-in: filter boxes revealed at ${Math.round(performance.now() - t0)} ms`);
@@ -1462,6 +1507,7 @@ function setupFilterBoxEventHandlers(container: HTMLElement) {
   // click would toggle the filtered modal on then immediately off.
   if ((container as HTMLElement & { __ffWired?: boolean }).__ffWired) return;
   (container as HTMLElement & { __ffWired?: boolean }).__ffWired = true;
+  smoothResizes(container);
   const seeMoreRow = container.querySelector<HTMLElement>('.bsky-see-more-row');
   if (seeMoreRow) mountSeeMoreRow(seeMoreRow);
 
