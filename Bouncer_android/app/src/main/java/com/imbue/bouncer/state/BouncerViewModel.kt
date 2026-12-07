@@ -788,6 +788,20 @@ class BouncerViewModel(app: Application) : AndroidViewModel(app) {
         callJs("__ff_setStorage", JSONObject().put("seeMoreSource_twitter", source))
     }
 
+    fun setSeeMoreShowNsfw(show: Boolean) {
+        _state.update { it.copy(seeMoreShowNsfw = show) }
+        callJs("__ff_setStorage", JSONObject().put("seeMoreShowNsfw_twitter", show))
+    }
+
+    // The NSFW dialog's answer: Yes turns NSFW posts on (the page then slides
+    // the topic's NSFW posts in); No leaves them off and tells the page to
+    // drop the ones it was keeping for a Yes.
+    fun answerNsfwPrompt(allow: Boolean) {
+        val topic = _state.value.nsfwPromptTopic ?: return
+        _state.update { it.copy(nsfwPromptTopic = null) }
+        if (allow) setSeeMoreShowNsfw(true) else callJs("__ff_nsfwPromptDeclined", topic)
+    }
+
     // Open an excluded account's profile in the webview (the app is the
     // browser, so in-app navigation is the native equivalent of a link).
     // Twitter/YouTube have handle-derived profile URLs; LinkedIn stores
@@ -964,6 +978,16 @@ class BouncerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onAiSettingsReply(json: String) {
         val obj = runCatching { JSONObject(json) }.getOrElse { return }
+        // Not a settings reply: content/ui.ts asking whether to allow NSFW
+        // posts for a just-added See more topic. Unless they're already on.
+        // Not asked while another topic's dialog is up: declined at once.
+        if (obj.has("nsfwPrompt")) {
+            val topic = obj.optString("nsfwPrompt")
+            val s = _state.value
+            if (s.seeMoreShowNsfw || s.nsfwPromptTopic != null) callJs("__ff_nsfwPromptDeclined", topic)
+            else _state.update { it.copy(nsfwPromptTopic = topic) }
+            return
+        }
         aiSettingsLoaded = true
         // JS can flip this setting itself (bouncing a reply on a permalink
         // turns it back on — ensureFilterRepliesEnabled in content/ui.ts), so
@@ -986,6 +1010,7 @@ class BouncerViewModel(app: Application) : AndroidViewModel(app) {
                     List(arr.length()) { i -> arr.optString(i) }.filter { it.isNotEmpty() }
                 } ?: s.seeMoreTopics,
                 seeMoreSource = obj.optString("seeMoreSource").ifEmpty { s.seeMoreSource },
+                seeMoreShowNsfw = if (obj.has("seeMoreShowNsfw")) obj.optBoolean("seeMoreShowNsfw") else s.seeMoreShowNsfw,
             )
         }
     }

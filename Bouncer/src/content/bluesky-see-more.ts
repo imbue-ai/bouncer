@@ -33,7 +33,7 @@ import {
   SEE_MORE_PACING_KEY, decayBoost, dwellRate, emptyPacing, engagementFromDwell, meanOf, median, nextGap, parsePacing,
   rankTopics, recordOutcome, targetShare, type PacingState,
 } from '../shared/see-more-pacing';
-import { currentPauseScope } from './ui';
+import { currentPauseScope, showNsfwPrompt } from './ui';
 
 const READY_TARGET = 5;          // screened posts to keep on hand per topic
 // Every topic gets at least MIN_TOPIC_SHARE, and none more than
@@ -198,6 +198,31 @@ const introTopics = new Set<string>();
 // and its tap number: its first post goes in right after the card
 // (anchoredSlot), above earlier taps' posts.
 const introAnchors = new Map<string, { card: HTMLElement; tap: number }>();
+// Topics just added in this tab while NSFW posts were off: the first search
+// for one that comes back with an NSFW post (dropped by `allowed`) asks
+// whether to allow them (showNsfwPrompt), once per addition.
+const askNsfwTopics = new Set<string>();
+// The NSFW posts that search dropped, by topic, while the question is open:
+// a Yes slides the first into view and queues the rest (introduceNsfw); a No
+// drops them.
+const heldNsfw = new Map<string, BskyFeedPost[]>();
+
+/** After a Yes: the topic's held NSFW posts go in, the first slid into view
+ *  (like a new topic's first post: only the structural phrases checked
+ *  first, the rest screened in the pool). */
+async function introduceNsfw(topic: string, posts: BskyFeedPost[]): Promise<void> {
+  const pool = pools.get(topic);
+  const fresh = posts.filter(p => !alreadyShown(p));
+  if (!pool || !fresh.length) return;
+  for (const p of fresh) returnedUris.add(p.uri);
+  const [first, ...rest] = fresh;
+  pool.unchecked.unshift(...rest);
+  if (!await structurallyHidden(first) && pools.get(topic) === pool) {
+    pool.ready.unshift(first);
+    if (!introducePost(topic)) scheduleFillNear();
+  }
+  void refill(topic);
+}
 // Told whenever a topic starts or stops loading (feed-checkin.ts pulses its
 // topic chips the way renderTopicChips does the filter box's).
 const loadingListeners = new Set<() => void>();
@@ -316,6 +341,12 @@ export function initBlueskySeeMore(platformAdapter: PlatformAdapter, hooks: { pr
       returnedUris.clear();
       pools.clear();
       setTopics(topics);
+      if (showNsfw) {
+        // A Yes (or the toggle) with topics' NSFW posts held: in they go.
+        askNsfwTopics.clear();
+        for (const [t, posts] of heldNsfw) void introduceNsfw(t, posts);
+        heldNsfw.clear();
+      }
     }
     if (changes[SEE_MORE_SHOW_NSFW_KEY]) {
       showNsfw = changes[SEE_MORE_SHOW_NSFW_KEY].newValue === true;
@@ -346,6 +377,8 @@ function setTopics(next: string[]): void {
   for (const t of [...pools.keys()]) if (!topics.includes(t)) pools.delete(t);
   for (const t of [...introTopics]) if (!topics.includes(t)) introTopics.delete(t);
   for (const t of [...introAnchors.keys()]) if (!topics.includes(t)) introAnchors.delete(t);
+  for (const t of [...askNsfwTopics]) if (!topics.includes(t)) askNsfwTopics.delete(t);
+  for (const t of [...heldNsfw.keys()]) if (!topics.includes(t)) heldNsfw.delete(t);
   releasePosts(post => !topics.includes(post.topic));
   for (const t of topics) if (!pools.has(t)) pools.set(t, { ready: [], unchecked: [], busy: false, checking: 0, noVerdicts: 0, retryAt: 0 });
   for (const t of topics) void refill(t);
@@ -423,6 +456,10 @@ async function refill(topic: string): Promise<void> {
         if (!res?.posts || res.error) { pool.retryAt = Date.now() + SEARCH_RETRY_MS; break; }
         for (const uri of res.returned) returnedUris.add(uri);
         if (res.exhausted) pool.retryAt = Date.now() + EXHAUSTED_RETRY_MS;
+        if (!showNsfw && res.posts.some(p => p.nsfw) && askNsfwTopics.delete(topic)) {
+          heldNsfw.set(topic, res.posts.filter(p => p.nsfw));
+          if (!showNsfwPrompt(topic, () => heldNsfw.delete(topic))) heldNsfw.delete(topic);
+        }
         pool.unchecked.push(...shuffled(res.posts.filter(p => allowed(p) && !alreadyShown(p))));
         continue;
       }
@@ -2151,6 +2188,7 @@ export async function addTopic(raw: string, anchor?: HTMLElement): Promise<boole
   if (current.some(t => t.toLowerCase() === topic.toLowerCase())) return false;
   if (current.length >= MAX_SEE_MORE_TOPICS) return false;
   introTopics.add(topic);
+  if (!showNsfw) askNsfwTopics.add(topic);
   if (anchor) introAnchors.set(topic, { card: anchor, tap: ++taps });
   await setStorage({ [SEE_MORE_TOPICS_KEY]: [...current, topic] });
   return true;

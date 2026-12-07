@@ -578,7 +578,8 @@
   // "See more" topics, the same round trip as excluded accounts above. One
   // list (X only), so no siteId; the reply's key is seeMoreTopics. Its
   // source setting ("x" / "bluesky" / "both", unset = both) comes along
-  // as seeMoreSource, with the extension's default applied.
+  // as seeMoreSource, with the extension's default applied, and its NSFW
+  // setting (seeMoreShowNsfw_twitter, absent = off) as seeMoreShowNsfw.
   window.__ff_loadSeeMoreTopics = function () {
     if (typeof window.__ff_resolveAndPost !== 'function') return;
     if (typeof window.__ff_getSeeMoreTopics !== 'function') return;
@@ -592,6 +593,14 @@
       window.__ff_getSeeMoreSource(),
       'feedfilterAiSettings',
       'seeMoreSource'
+    );
+    if (typeof window.__ff_getStorage !== 'function') return;
+    window.__ff_resolveAndPost(
+      window.__ff_getStorage(['seeMoreShowNsfw_twitter']).then(function (d) {
+        return !!d && d.seeMoreShowNsfw_twitter === true;
+      }),
+      'feedfilterAiSettings',
+      'seeMoreShowNsfw'
     );
   };
   window.__ff_mutateSeeMoreTopic = function (op, text) {

@@ -56,6 +56,14 @@ data class BouncerUiState(
     // extension's `seeMoreSource_twitter`, default applied by the extension
     // (__ff_getSeeMoreSource). "both" only shows until the first load.
     val seeMoreSource: String = "both",
+    // Whether See more may show NSFW posts: the extension's
+    // `seeMoreShowNsfw_twitter` (absent = off), the desktop popup's
+    // "Show NSFW posts" toggle.
+    val seeMoreShowNsfw: Boolean = false,
+    // A just-added See more topic whose search turned up NSFW posts while
+    // they're off (showNsfwPrompt in content/ui.ts): BouncerApp asks whether
+    // to allow them. Null when there's nothing to ask.
+    val nsfwPromptTopic: String? = null,
     val hasCompletedOnboarding: Boolean = false,
     val hasLoggedIn: Boolean = false,
     // Set once we actually observe the /home timeline this session — the

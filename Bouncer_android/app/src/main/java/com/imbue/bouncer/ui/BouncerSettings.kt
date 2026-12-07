@@ -50,6 +50,9 @@ import com.imbue.bouncer.push.PushSite
 fun BouncerSettings(
     filterReplies: Boolean,
     onFilterRepliesChange: (Boolean) -> Unit,
+    // Null hides the switch (See more is X only).
+    seeMoreShowNsfw: Boolean?,
+    onSeeMoreShowNsfwChange: (Boolean) -> Unit,
     notificationsEnabled: Map<PushSite, Boolean>,
     onNotificationsEnabledChange: (PushSite, Boolean) -> Unit,
     debugModeEnabled: Boolean,
@@ -77,6 +80,22 @@ fun BouncerSettings(
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
+
+        // See more's NSFW setting (seeMoreShowNsfw_twitter), the desktop
+        // popup's toggle. Also turned on from the NSFW dialog (BouncerApp).
+        if (seeMoreShowNsfw != null) {
+            ListItem(
+                headlineContent = { Text("Show NSFW posts in See more") },
+                trailingContent = {
+                    Switch(
+                        checked = seeMoreShowNsfw,
+                        onCheckedChange = onSeeMoreShowNsfwChange,
+                    )
+                },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
 
         // App-level display switch, one per push site. On subscribes (if needed)
         // and shows that site's notifications; off just suppresses display — the
