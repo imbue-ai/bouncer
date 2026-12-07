@@ -227,13 +227,19 @@ import {
 
   async function decideSeeMore(trigger: string): Promise<void> {
     if (seeMoreActive || adapter.siteId !== 'twitter' || isXWebApp()) return;
-    const reply: { enabled?: boolean } | undefined = await Promise.race([
-      chrome.runtime.sendMessage({ type: 'getSeeMoreEnabled' }),
-      new Promise<undefined>(resolve => setTimeout(resolve, SEE_MORE_ANSWER_WAIT_MS)),
+    // The wait only bounds how long the Bouncer box is held: a "yes" that
+    // lands after it (e.g. Firefox waking its idle background page, auth and
+    // the socket included) still turns See more on, UI already built included.
+    const answer = (chrome.runtime.sendMessage({ type: 'getSeeMoreEnabled' }) as Promise<{ enabled?: boolean } | undefined>)
+      .then(reply => {
+        if (reply?.enabled !== true) return;
+        console.log(`[Bouncer] See more: starting (${trigger})`);
+        activateSeeMore();
+      });
+    await Promise.race([
+      answer,
+      new Promise<void>(resolve => setTimeout(resolve, SEE_MORE_ANSWER_WAIT_MS)),
     ]);
-    if (reply?.enabled !== true) return;
-    console.log(`[Bouncer] See more: starting (${trigger})`);
-    activateSeeMore();
   }
 
   initIOS({

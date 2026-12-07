@@ -223,10 +223,12 @@ const choicesPart = (basis: string) => basis.split(SEE_MORE_LIKED_HEADER)[0];
  *  when that's what held it back. */
 // See more is on for everyone in the iOS/Android apps. On desktop the server
 // decides (lambda/see_more_arm.py, seeMoreArm route): the X page asks at page
-// load and on sign-in, and each answer is asked fresh. The last answer per UID
-// is kept only as a fallback for when the server can't be reached. Signed-out
+// load and on sign-in, and each ask goes to the server. The last answer per
+// UID stands in when the server is unreachable or slow to answer (the fresh
+// one then applies from the next load). Signed-out
 // users and experiment participants never get it.
 const SEE_MORE_ARMS_SHOWN = new Set(['on', 'internal', 'mobile']);
+const SEE_MORE_FRESH_ANSWER_WAIT_MS = 1500;
 
 // A sign-in asks the server for the new user's See more answer right away
 // (setOnIdentityChanged), so the X page's ask on the authStateChanged that
@@ -239,17 +241,27 @@ async function isSeeMoreEnabled(): Promise<boolean> {
   if (await isExperimentEnrolled()) return false;
   const uid = await getCurrentUidWhenReady();
   if (!uid) return false;
-  let arm: string | null;
-  try {
-    // Short: the X page holds the Bouncer box until this answers.
-    const reply = await imbueWebSocket.sendAndAwaitReply({ action: 'seeMoreArm' }, { timeout: 3000 });
-    arm = typeof reply.arm === 'string' ? reply.arm : null;
-    if (arm) await setStorage({ seeMoreArm: { arm, uid, fetchedAt: Date.now() } });
-  } catch (err) {
-    console.error('[See more] arm request failed; using the last answer:', err);
-    const { seeMoreArm } = await getStorage(['seeMoreArm']);
-    arm = seeMoreArm?.uid === uid ? seeMoreArm.arm : null;
-  }
+  const { seeMoreArm } = await getStorage(['seeMoreArm']);
+  const lastArm = seeMoreArm?.uid === uid ? seeMoreArm.arm : null;
+  const fresh = (async (): Promise<string | null> => {
+    try {
+      const reply = await imbueWebSocket.sendAndAwaitReply({ action: 'seeMoreArm' }, { timeout: 3000 });
+      const arm = typeof reply.arm === 'string' ? reply.arm : null;
+      if (arm) await setStorage({ seeMoreArm: { arm, uid, fetchedAt: Date.now() } });
+      return arm ?? lastArm;
+    } catch (err) {
+      console.error('[See more] arm request failed; using the last answer:', err);
+      return lastArm;
+    }
+  })();
+  // The X page holds the Bouncer box until this answers, and a cold socket
+  // (a woken Firefox event page, a restarted service worker) can take
+  // seconds before the 3s reply timeout even starts. With a last answer for
+  // this UID, a slow fresh one only updates storage for the next load.
+  const arm = lastArm === null ? await fresh : await Promise.race([
+    fresh,
+    new Promise<string>(resolve => setTimeout(() => resolve(lastArm), SEE_MORE_FRESH_ANSWER_WAIT_MS)),
+  ]);
   return arm !== null && SEE_MORE_ARMS_SHOWN.has(arm);
 }
 
