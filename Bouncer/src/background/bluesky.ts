@@ -71,7 +71,7 @@ function mapRecord(q: RawQuotedRecord): BskyQuotedPost {
  *  flattened capture, since X's endpoint cuts it off), avatar, like and reply
  *  counts and the post time from X's embed endpoint (`enrichment: 'ok'`); X
  *  gives no repost count there, so none is shown. */
-function mapXPost(p: RawPostView & { url?: string; enrichment?: string }, topic: string): BskyFeedPost | null {
+function mapXPost(p: RawPostView & { url?: string; enrichment?: string }, topic: string, modelNsfw: boolean): BskyFeedPost | null {
   // No permalink means the post can't be opened; drop it loudly rather than
   // pointing it somewhere else.
   if (!p.url?.startsWith('https://x.com/')) {
@@ -104,13 +104,15 @@ function mapXPost(p: RawPostView & { url?: string; enrichment?: string }, topic:
     quote: mapQuote(p),
     parent: mapParent(p),
     topic,
-    // xstream labels the posts X marks possibly_sensitive.
-    nsfw: isNsfwRawPost(p),
+    // xstream labels the posts X marks possibly_sensitive; the backend's
+    // filter model flags the rest.
+    nsfw: modelNsfw || isNsfwRawPost(p),
   };
 }
 
-function mapPost(p: RawPostView, topic: string): BskyFeedPost | null {
-  if (sourceOfUri(p.uri) === 'x') return mapXPost(p, topic);
+/** `modelNsfw`: the backend's filter model judged the post NSFW. */
+function mapPost(p: RawPostView, topic: string, modelNsfw: boolean): BskyFeedPost | null {
+  if (sourceOfUri(p.uri) === 'x') return mapXPost(p, topic, modelNsfw);
   const text = p.record.text ?? '';
   return {
     uri: p.uri,
@@ -130,7 +132,7 @@ function mapPost(p: RawPostView, topic: string): BskyFeedPost | null {
     quote: mapQuote(p),
     parent: mapParent(p),
     topic,
-    nsfw: isNsfwRawPost(p),
+    nsfw: modelNsfw || isNsfwRawPost(p),
   };
 }
 
@@ -161,9 +163,10 @@ export async function searchBlueskyPosts(
   const missingX = res.uris.filter(u => sourceOfUri(u) === 'x' && !views.has(u));
   if (missingX.length) console.warn(`[BlueskySearch] ${missingX.length} X post(s) returned without a view:`, missingX);
   console.log(`[BlueskySearch] "${topic}" sources=${sources.join('+')} page stats:`, res.sourceStats ?? '(backend sent none)');
+  const modelNsfw = new Set(res.nsfw ?? []);
   const posts = res.uris.flatMap(uri => {
     const p = views.get(uri);
-    const post = p && isInjectableRawPost(p) ? mapPost(p, topic) : null;
+    const post = p && isInjectableRawPost(p) ? mapPost(p, topic, modelNsfw.has(uri)) : null;
     return post ? [post] : [];
   });
   return { posts, returned: res.uris, exhausted: res.exhausted ?? res.cursor == null };

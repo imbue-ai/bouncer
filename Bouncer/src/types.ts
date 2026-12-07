@@ -756,6 +756,10 @@ export interface ImbueBlueskySearchResponse extends ImbueResponseBase {
    *  kept, filter_failed), so a source that contributed nothing is visible.
    *  Absent from older backends. */
   sourceStats?: Partial<Record<'bluesky' | 'x', Record<string, number>>>;
+  /** The URIs in `uris` the filter model judged NSFW (adult or graphic,
+   *  from text and images): treated like NSFW-labeled posts. Absent from
+   *  older backends. */
+  nsfw?: string[];
   /** The whole ranking has been walked: nothing more the user hasn't seen,
    *  until new posts are indexed. Older backends send only `cursor`, null
    *  meaning the same. */

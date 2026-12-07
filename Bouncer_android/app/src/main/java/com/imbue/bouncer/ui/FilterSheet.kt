@@ -91,6 +91,8 @@ fun FilterSheet(
     onRemoveSeeMoreTopic: (String) -> Unit,
     seeMoreSource: String,
     onSeeMoreSourceChange: (String) -> Unit,
+    seeMoreShowNsfw: Boolean,
+    onSeeMoreShowNsfwChange: (Boolean) -> Unit,
     onViewFiltered: () -> Unit,
     onShareFilterPack: () -> Unit,
     onToggleAiDetection: () -> Unit,
@@ -194,6 +196,9 @@ fun FilterSheet(
                 BouncerSettings(
                     filterReplies = filterReplies,
                     onFilterRepliesChange = onFilterRepliesChange,
+                    // See more is X only, like its NSFW setting.
+                    seeMoreShowNsfw = seeMoreShowNsfw.takeIf { offersSeeMore },
+                    onSeeMoreShowNsfwChange = onSeeMoreShowNsfwChange,
                     notificationsEnabled = notificationsEnabled,
                     onNotificationsEnabledChange = onNotificationsEnabledChange,
                     debugModeEnabled = debugModeEnabled,

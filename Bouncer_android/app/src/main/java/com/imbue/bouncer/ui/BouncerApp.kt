@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,6 +36,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -362,6 +364,22 @@ fun BouncerApp(viewModel: BouncerViewModel = viewModel()) {
         }
     }
 
+    // A just-added See more topic turned up NSFW posts while they're off
+    // (the extension's popup on desktop; content/ui.ts showNsfwPrompt).
+    // Dismissing counts as No.
+    state.nsfwPromptTopic?.let { topic ->
+        AlertDialog(
+            onDismissRequest = { viewModel.answerNsfwPrompt(false) },
+            text = { Text("Some posts about \u201c$topic\u201d are NSFW. Do you want to allow NSFW posts?") },
+            confirmButton = {
+                TextButton(onClick = { viewModel.answerNsfwPrompt(true) }) { Text("Yes") }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.answerNsfwPrompt(false) }) { Text("No") }
+            },
+        )
+    }
+
     if (state.isSheetPresented) {
         // Default M3 positionalThreshold is 56.dp — that's how far the user
         // has to drag from one anchor before the sheet commits to the next
@@ -418,6 +436,8 @@ fun BouncerApp(viewModel: BouncerViewModel = viewModel()) {
                 onRemoveSeeMoreTopic = viewModel::removeSeeMoreTopic,
                 seeMoreSource = state.seeMoreSource,
                 onSeeMoreSourceChange = viewModel::setSeeMoreSource,
+                seeMoreShowNsfw = state.seeMoreShowNsfw,
+                onSeeMoreShowNsfwChange = viewModel::setSeeMoreShowNsfw,
                 onViewFiltered = viewModel::openFilteredModal,
                 onShareFilterPack = viewModel::shareFilterPack,
                 onToggleAiDetection = viewModel::toggleAiDetection,

@@ -19,6 +19,7 @@ import {
   getExcludedAccounts, setExcludedAccounts, exclusionIdentity, identifiesAccountsByName,
 } from '../shared/storage';
 import { optionalPlatforms } from '../shared/platforms';
+import { SEE_MORE_SHOW_NSFW_KEY } from '../shared/bluesky';
 import { getReleaseNote, WELCOME_TIP } from './release-notes';
 import { runIOSImportAnimation } from './ios';
 import {
@@ -861,6 +862,81 @@ export async function maybeShowExperimentPrompt(trigger: 'postLimit' | 'signIn' 
   };
   backdrop.querySelector('.bouncer-experiment-yes')?.addEventListener('click', () => answer(true));
   backdrop.querySelector('.bouncer-experiment-no')?.addEventListener('click', () => answer(false));
+}
+
+// ==================== NSFW opt-in prompt ====================
+
+let nsfwPromptBackdrop: HTMLElement | null = null;
+
+// Yes/No popup asking whether "See more" may show NSFW posts, shown when the
+// NSFW filter drops a search result for a just-added topic (at most once per
+// addition; see askNsfwTopics in bluesky-see-more.ts). Yes turns on the
+// settings popup's "Show NSFW posts" toggle (bluesky-see-more.ts then slides
+// the topic's NSFW posts in); No runs `onDeclined`. Returns whether it asked.
+// The Android app asks with a native dialog instead (a No comes back through
+// __ff_nsfwPromptDeclined, from BouncerViewModel.answerNsfwPrompt),
+// and has its own toggle to undo Yes. Not on iOS yet: there's no toggle there.
+// Defers to the experiment and platform-onboarding popups so they never
+// stack (this one is just skipped). Turning the toggle on elsewhere (another
+// tab, settings) counts as Yes.
+const nativeNsfwDeclines = new Map<string, () => void>();
+export function showNsfwPrompt(topic: string, onDeclined: () => void): boolean {
+  const w = window as Window & {
+    __ff_platform?: string;
+    AndroidBridge?: Record<string, (arg: string) => void>;
+    __ff_nsfwPromptDeclined?: (topic: string) => void;
+  };
+  if (w.__ff_platform === 'android') {
+    if (!w.AndroidBridge?.feedfilterAiSettings) return false;
+    w.__ff_nsfwPromptDeclined ??= (declined: string) => {
+      const done = nativeNsfwDeclines.get(declined);
+      nativeNsfwDeclines.delete(declined);
+      done?.();
+    };
+    nativeNsfwDeclines.set(topic, onDeclined);
+    w.AndroidBridge.feedfilterAiSettings(JSON.stringify({ nsfwPrompt: topic }));
+    return true;
+  }
+  if (_deps.IS_IOS || chrome._polyfilled) return false;
+  if (nsfwPromptBackdrop?.isConnected) return false;
+  if (experimentPromptBackdrop?.isConnected || platformOnboardingBackdrop?.isConnected) return false;
+
+  const theme = _deps.adapter.getThemeMode();
+  const backdrop = document.createElement('div');
+  backdrop.className = `bouncer-guest-popup-backdrop ${theme}-mode`;
+  backdrop.replaceChildren(parseHTML(`
+    <div class="bouncer-guest-popup bouncer-experiment-popup" role="dialog" aria-modal="true">
+      <p class="bouncer-guest-popup-msg">Some posts about \u201c${escapeHtml(topic)}\u201d are NSFW. Do you want to allow NSFW posts?</p>
+      <p class="bouncer-experiment-popup-hint">You can change this at any time in Bouncer settings.</p>
+      <div class="bouncer-experiment-popup-buttons">
+        <button type="button" class="bouncer-experiment-btn bouncer-experiment-no">No</button>
+        <button type="button" class="bouncer-experiment-btn bouncer-experiment-yes">Yes</button>
+      </div>
+    </div>
+  `));
+  document.body.appendChild(backdrop);
+  nsfwPromptBackdrop = backdrop;
+
+  const remove = () => {
+    chrome.storage.onChanged.removeListener(onStorageChanged);
+    backdrop.remove();
+    if (nsfwPromptBackdrop === backdrop) nsfwPromptBackdrop = null;
+  };
+  const onStorageChanged = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
+    if (areaName === 'local' && changes[SEE_MORE_SHOW_NSFW_KEY]?.newValue === true) remove();
+  };
+  chrome.storage.onChanged.addListener(onStorageChanged);
+
+  backdrop.querySelector('.bouncer-experiment-yes')?.addEventListener('click', () => {
+    remove();
+    setStorage({ [SEE_MORE_SHOW_NSFW_KEY]: true })
+      .catch(err => console.error('[Bouncer] Failed to allow NSFW posts:', err));
+  });
+  backdrop.querySelector('.bouncer-experiment-no')?.addEventListener('click', () => {
+    remove();
+    onDeclined();
+  });
+  return true;
 }
 
 // Wire up the sign-in button click handler inside a container.
