@@ -1828,8 +1828,22 @@ function setupFilterBoxEventHandlers(container: HTMLElement) {
 
 // ==================== Bottom Filter ====================
 
+// Persisted (bottomFilterCollapsed) so a collapsed pill stays collapsed
+// across page loads.
+async function loadBottomFilterExpanded(): Promise<boolean> {
+  try {
+    const data = await getStorage(['bottomFilterCollapsed']);
+    return data.bottomFilterCollapsed !== true;
+  } catch (err) {
+    console.error('[UI] Failed to load bottomFilterCollapsed:', err);
+    return true;
+  }
+}
+
 function toggleBottomFilter(expanded: boolean) {
   bottomFilterExpanded = expanded;
+  setStorage({ bottomFilterCollapsed: !expanded })
+    .catch(err => console.error('[UI] Failed to save bottomFilterCollapsed:', err));
 
   if (bottomFilterContainer) {
     if (expanded) {
@@ -1878,6 +1892,7 @@ async function injectBottomFilterBoxImpl() {
   }
   if (bottomFilterContainer && bottomFilterContainer.isConnected) {
     console.log('[Bouncer] injectBottomFilterBox: adopting existing box (DOM count=', existingInDom, ')');
+    bottomFilterExpanded = !bottomFilterContainer.classList.contains('collapsed');
     updateBottomFilterVisibility();
     return;
   }
@@ -1886,10 +1901,20 @@ async function injectBottomFilterBoxImpl() {
   if (!shouldKeepFilterUI()) return;
 
   // Create the bottom filter container - just the pill itself
-  bottomFilterContainer = document.createElement('div');
-  bottomFilterContainer.className = 'filter-phrases-bottom expanded';
+  const container = document.createElement('div');
+  container.className = 'filter-phrases-bottom';
+  bottomFilterContainer = container;
+
+  const applyExpanded = (expanded: boolean) => {
+    bottomFilterExpanded = expanded;
+    container.classList.add(expanded ? 'expanded' : 'collapsed');
+  };
 
   if (process.env.HAS_IMBUE_BACKEND === 'true' && (!isAuthenticated || guestLimitReached)) {
+    const expanded = await loadBottomFilterExpanded();
+    // Superseded by another injection while we awaited storage.
+    if (bottomFilterContainer !== container) return;
+    applyExpanded(expanded);
     bottomFilterContainer.replaceChildren(parseHTML(`
       <div class="filter-collapse-handle">
         <span class="filter-collapse-chevron"></span>
@@ -1908,8 +1933,12 @@ async function injectBottomFilterBoxImpl() {
     return;
   }
 
-  const initialState = await loadFilterCardInitialState();
-  if (bottomFilterContainer.isConnected) return;
+  const [initialState, expanded] = await Promise.all([
+    loadFilterCardInitialState(),
+    loadBottomFilterExpanded(),
+  ]);
+  if (bottomFilterContainer !== container) return;
+  applyExpanded(expanded);
   bottomFilterContainer.replaceChildren(parseHTML(`
     <div class="filter-collapse-handle">
       <span class="filter-collapse-chevron"></span>
