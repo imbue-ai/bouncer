@@ -12,6 +12,14 @@ div[data-testid="BottomBar"] {
   align-items: center;
 }
 
+/* Legacy X's action bar is 20px tall; the 34.75px button would stretch it,
+   and the Grok column doesn't center its icon, leaving it raised. Take no
+   height and let the button overflow evenly around the bar's midline. */
+.ff-why-annoying-wrapper--x:not(.ff-why-annoying-wrapper--xweb) {
+  height: 0;
+  align-self: center;
+}
+
 /* Trash ("Bounce this tweet") button in the action bar: white icon on a
    filled accent-color circle. */
 .ff-why-annoying-btn.ff-why-annoying-btn--x {
