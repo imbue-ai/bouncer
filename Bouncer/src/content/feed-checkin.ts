@@ -483,6 +483,10 @@ function renderCard(hostKey: string, title: string, body: HTMLElement): HTMLElem
   return card;
 }
 
+/** The brand accent's "r, g, b" (content.css :root, or the user's color). */
+const brandRgb = () =>
+  getComputedStyle(document.documentElement).getPropertyValue('--bouncer-brand-rgb').trim() || '234, 133, 84';
+
 const LOADING_PLACEHOLDERS = 2 + MIDDLE_SOURCES;
 
 /** A filter card whose buttons are placeholders until fillFilterCard.
@@ -592,8 +596,8 @@ function scrollPanelTo(key: string): void {
   userEvents.forEach(type => content.addEventListener(type, release, { passive: true }));
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   post.animate([
-    { backgroundColor: 'rgba(139, 92, 246, 0.22)' },
-    { backgroundColor: 'rgba(139, 92, 246, 0)' },
+    { backgroundColor: `rgba(${brandRgb()}, 0.22)` },
+    { backgroundColor: `rgba(${brandRgb()}, 0)` },
   ], { duration: 1600, delay: 250, easing: 'ease-out', fill: 'backwards' });
 }
 
