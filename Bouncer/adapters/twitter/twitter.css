@@ -748,14 +748,14 @@ html.twitter-light .bsky-x-post {
 /* Injected by src/content/feed-checkin.ts inside a real tweet's
    cellInnerDiv, like the "See more" posts above, in the extension and the
    apps alike. The buttons copy the apps' filtered-posts modal actions
-   ("Never filter @handle"): stacked full-width outlined rectangles, in the
-   brand accent when pressed (and, with a mouse, on hover). */
+   ("Never filter @handle"): stacked full-width outlined rectangles, purple
+   when pressed (and, with a mouse, on hover). */
 
 .bouncer-checkin {
   --checkin-text: rgb(231, 233, 234);
   --checkin-secondary: rgb(139, 152, 165);
   --checkin-border: rgb(47, 51, 54);
-  --checkin-accent: rgb(var(--bouncer-brand-rgb, 234, 133, 84));
+  --checkin-accent: #8b5cf6;
   display: block;
   padding: 12px 16px 16px;
   border-bottom: 1px solid var(--checkin-border);
@@ -837,48 +837,20 @@ html.twitter-light .bouncer-checkin {
 .bouncer-checkin-pill:active:not(:disabled),
 .bouncer-checkin-pill--done {
   color: var(--checkin-accent);
-  background: rgba(var(--bouncer-brand-rgb, 234, 133, 84), 0.13);
+  background: rgba(139, 92, 246, 0.13);
 }
 .bouncer-checkin-pill:disabled { cursor: default; }
 @media (hover: hover) {
   .bouncer-checkin-pill:hover:not(:disabled):not(.bouncer-checkin-pill--loading) {
     color: var(--checkin-accent);
-    background: rgba(var(--bouncer-brand-rgb, 234, 133, 84), 0.13);
+    background: rgba(139, 92, 246, 0.13);
   }
   .bouncer-checkin-close:hover {
     color: var(--checkin-accent);
-    background: rgba(var(--bouncer-brand-rgb, 234, 133, 84), 0.13);
+    background: rgba(139, 92, 246, 0.13);
   }
 }
 /* Placeholder buttons while the suggestions load. */
-/* Suggested filter terms, See more topics and the "something else" field
-   are filled with the brand accent (the trash can's orange, or the user's
-   color) and its contrast text, like the trash-can button, so the in-feed
-   controls read as Bouncer's. The darker shade keeps the label legible; the
-   full accent shows on hover. */
-.bouncer-checkin-chips > .bouncer-checkin-pill:not(.bouncer-checkin-pill--loading):not(.bouncer-checkin-pill--done),
-.bouncer-checkin .bouncer-checkin-input {
-  background: rgb(var(--bouncer-brand-dark-rgb, 200, 110, 65));
-  border-color: transparent;
-  color: var(--bouncer-brand-contrast, #fff);
-  font-weight: 600;
-  line-height: 20px;
-}
-.bouncer-checkin .bouncer-checkin-input::placeholder,
-.bouncer-checkin .bouncer-checkin-field--marked .bouncer-checkin-mark,
-.bouncer-checkin .bouncer-checkin-field--marked:focus-within .bouncer-checkin-mark { color: var(--bouncer-brand-contrast, #fff); }
-.bouncer-checkin .bouncer-checkin-input:focus { border-color: var(--bouncer-brand-contrast, #fff); }
-.bouncer-checkin .bouncer-checkin-input:active:not(:focus) { background: rgb(var(--bouncer-brand-rgb, 234, 133, 84)); }
-@media (hover: hover) {
-  .bouncer-checkin-chips > .bouncer-checkin-pill:not(.bouncer-checkin-pill--loading):not(.bouncer-checkin-pill--done):hover:not(:disabled),
-  .bouncer-checkin .bouncer-checkin-input:hover:not(:focus) {
-    background: rgb(var(--bouncer-brand-rgb, 234, 133, 84));
-    color: var(--bouncer-brand-contrast, #fff);
-  }
-  .bouncer-checkin .bouncer-checkin-input:hover:not(:focus)::placeholder,
-  .bouncer-checkin .bouncer-checkin-field--marked:hover .bouncer-checkin-mark { color: var(--bouncer-brand-contrast, #fff); }
-}
-
 .bouncer-checkin-pill--loading {
   --checkin-shimmer: rgba(255, 255, 255, 0.06);
   border-color: transparent;
@@ -1004,10 +976,10 @@ html.twitter-light .bouncer-checkin-pill--loading { --checkin-shimmer: rgba(255,
   .bouncer-checkin-field--marked:hover .bouncer-checkin-mark { color: var(--checkin-accent); }
 }
 .bouncer-checkin-input::placeholder { color: var(--checkin-secondary); opacity: 1; transition: color 0.2s ease; }
-.bouncer-checkin-input:active:not(:focus) { background: rgba(var(--bouncer-brand-rgb, 234, 133, 84), 0.13); }
+.bouncer-checkin-input:active:not(:focus) { background: rgba(139, 92, 246, 0.13); }
 .bouncer-checkin-input:active:not(:focus)::placeholder { color: var(--checkin-accent); }
 @media (hover: hover) {
-  .bouncer-checkin-input:hover:not(:focus) { background: rgba(var(--bouncer-brand-rgb, 234, 133, 84), 0.13); }
+  .bouncer-checkin-input:hover:not(:focus) { background: rgba(139, 92, 246, 0.13); }
   .bouncer-checkin-input:hover:not(:focus)::placeholder { color: var(--checkin-accent); }
 }
 .bouncer-checkin-status {
@@ -1057,7 +1029,7 @@ html.twitter-light .bouncer-checkin-pill--loading { --checkin-shimmer: rgba(255,
   scroll-snap-align: start;
   transition: background-color 0.2s ease;
 }
-.bouncer-checkin-tile:active { background: rgba(var(--bouncer-brand-rgb, 234, 133, 84), 0.08); }
+.bouncer-checkin-tile:active { background: rgba(139, 92, 246, 0.08); }
 .bouncer-checkin-tile-author {
   display: flex;
   align-items: center;
@@ -1100,7 +1072,7 @@ html.twitter-light .bouncer-checkin-pill--loading { --checkin-shimmer: rgba(255,
   color: var(--checkin-text);
 }
 @media (hover: hover) {
-  .bouncer-checkin-tile:hover { background: rgba(var(--bouncer-brand-rgb, 234, 133, 84), 0.08); }
+  .bouncer-checkin-tile:hover { background: rgba(139, 92, 246, 0.08); }
   .bouncer-checkin-tile:hover .bouncer-checkin-tile-body { filter: blur(2px); }
 }
 
