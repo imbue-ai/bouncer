@@ -205,6 +205,51 @@ function copyLitertlmAssets() {
   console.log(`Copied LiteRT-LM wasm assets for ${target} (${names.join(', ')}) into dist/litertlm-wasm/`);
 }
 
+// Chrome Web Store policy (MV3 "remotely hosted code", violation "Blue
+// Argon"): @litert-lm/core ships `LiteRtLm.DEFAULT_WASM_PATH =
+// 'https://cdn.jsdelivr.net/...'`. Bouncer never uses it (loadLiteRtLm is
+// always called with the packaged dist/litertlm-wasm/ URL), but the store's
+// static scan flags the string in any bundle. Delete the declaration at
+// bundle time so no CDN reference ships; LiteRtLm.DEFAULT_WASM_PATH is then
+// undefined, so any call that forgets to pass a path fails loudly instead of
+// fetching remote code.
+const litertlmNoRemoteCodePlugin = {
+  name: 'litertlm-no-remote-code',
+  setup(b) {
+    b.onLoad({ filter: /[\\/]@litert-lm[\\/]core[\\/].*\.js$/ }, async (args) => {
+      const src = await fs.promises.readFile(args.path, 'utf8');
+      // Drop the whole `static DEFAULT_WASM_PATH = 'https://cdn.jsdelivr...';`
+      // declaration.
+      const out = src.replace(
+        /^[ \t]*static\s+DEFAULT_WASM_PATH\s*=\s*(['"`])https:\/\/cdn\.jsdelivr\.net\/[^'"`]*\1;?[ \t]*\r?\n/gm,
+        '',
+      );
+      return { contents: out, loader: 'js' };
+    });
+  },
+};
+
+// Fail the build if any shipped script still references a script CDN, so a
+// dependency bump can't silently reintroduce a Web Store violation.
+const REMOTE_CODE_PATTERN = /https?:\/\/(cdn\.jsdelivr\.net|unpkg\.com|esm\.sh|cdnjs\.cloudflare\.com|cdn\.skypack\.dev)\//;
+function assertNoRemoteCode() {
+  const offenders = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(p);
+      else if (/\.(m?js|html)$/.test(entry.name)) {
+        const m = fs.readFileSync(p, 'utf8').match(REMOTE_CODE_PATTERN);
+        if (m) offenders.push(`${path.relative(__dirname, p)}: ${m[0]}`);
+      }
+    }
+  };
+  walk(path.join(__dirname, 'dist'));
+  if (offenders.length) {
+    throw new Error(`Remotely hosted code reference in build output (Chrome Web Store MV3 policy):\n  ${offenders.join('\n  ')}`);
+  }
+}
+
 // hls.js for the See more inline video player (content/bluesky-see-more.ts),
 // which imports it on the first video instead of bundling it into
 // content.js. The light build: no subtitles, alternate audio or DRM.
@@ -252,7 +297,7 @@ async function build() {
     sourcemap: false,
     external: ['url'],
     define,
-    plugins: imbuePlugins,
+    plugins: [...imbuePlugins, litertlmNoRemoteCodePlugin],
   });
 
   // 2. Offscreen document bundle. Hosts LiteRT-LM's Engine; the SW opens
@@ -270,6 +315,7 @@ async function build() {
     sourcemap: false,
     external: ['url'],
     define,
+    plugins: [litertlmNoRemoteCodePlugin],
   });
 
   // 3. Popup, content, onboarding & activate: fully self-contained (no external imports).
@@ -354,6 +400,7 @@ async function build() {
   } else {
     await Promise.all(contexts.map(c => c.rebuild()));
     await Promise.all(contexts.map(c => c.dispose()));
+    assertNoRemoteCode();
 
     const adapterOutputs = adapters.map((a) => `dist/${a.name}.js`).join(', ');
     console.log(`Build complete (env: ${env}): dist/background.js, dist/offscreen.js, dist/popup.js, dist/content.js, dist/background-app.js, dist/popup-app.js` +
